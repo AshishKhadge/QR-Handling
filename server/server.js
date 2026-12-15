@@ -32,7 +32,32 @@ const __dirname = path.dirname(__filename);
 
 const app = express();
 const server = http.createServer(app);
+const isServerless = Boolean(process.env.VERCEL || process.env.AWS_LAMBDA_FUNCTION_NAME);
 app.set('trust proxy', 1);
+
+let initPromise = null;
+const ensureInitialized = async () => {
+  if (mongoose.connection.readyState === 1 && globalThis._tableflowSeeded) {
+    return;
+  }
+  if (!initPromise) {
+    initPromise = (async () => {
+      await connectDB();
+      if (!isServerless) {
+        initSocket(server);
+      }
+      await runFullSeed({ force: false });
+      globalThis._tableflowSeeded = true;
+      if (!isServerless) {
+        await initEscalationEngine();
+      }
+    })().catch((err) => {
+      initPromise = null;
+      throw err;
+    });
+  }
+  return initPromise;
+};
 
 // Security & Middleware
 app.use(
@@ -51,15 +76,34 @@ if (process.env.NODE_ENV !== 'test') {
 // Local uploads static serving
 app.use('/uploads', express.static(uploadsDir));
 
+// Browser favicon guard (prevents 404/500 logs when opening backend URL directly)
+app.get('/favicon.ico', (req, res) => res.status(204).end());
+
 // Health check
-app.get('/api/health', (req, res) => {
-  res.json({
-    success: true,
-    service: 'TABLEFLOW API',
-    environment: process.env.NODE_ENV || 'development',
-    database: mongoose.connection.readyState === 1 ? 'connected' : 'disconnected',
-    timestamp: new Date().toISOString(),
-  });
+app.get('/api/health', async (req, res, next) => {
+  try {
+    await ensureInitialized();
+    res.json({
+      success: true,
+      service: 'TABLEFLOW API',
+      environment: process.env.NODE_ENV || 'development',
+      serverless: isServerless,
+      database: mongoose.connection.readyState === 1 ? 'connected' : 'disconnected',
+      timestamp: new Date().toISOString(),
+    });
+  } catch (err) {
+    next(err);
+  }
+});
+
+// Ensure database is ready on every serverless / API invocation
+app.use('/api', async (req, res, next) => {
+  try {
+    await ensureInitialized();
+    next();
+  } catch (err) {
+    next(err);
+  }
 });
 
 // API Routes
@@ -87,6 +131,16 @@ if (fs.existsSync(clientIndexHtml)) {
     }
     return res.sendFile(clientIndexHtml);
   });
+} else {
+  // Backend-only deployment root status (e.g., server deployed standalone on Vercel/Render)
+  app.get('/', (req, res) => {
+    res.json({
+      success: true,
+      service: 'TABLEFLOW Backend API',
+      health: '/api/health',
+      status: 'running',
+    });
+  });
 }
 
 app.use(notFound);
@@ -94,20 +148,18 @@ app.use(errorHandler);
 
 const PORT = Number(process.env.PORT) || 5005;
 
-const startServer = async () => {
-  await connectDB();
-  initSocket(server);
-  await runFullSeed({ force: false });
-  await initEscalationEngine();
+if (!isServerless) {
+  ensureInitialized()
+    .then(() => {
+      server.listen(PORT, '0.0.0.0', () => {
+        console.log(`TABLEFLOW server running on port ${PORT}`);
+      });
+    })
+    .catch((err) => {
+      console.error('Failed to boot TABLEFLOW server:', err);
+      process.exit(1);
+    });
+}
 
-  server.listen(PORT, '0.0.0.0', () => {
-    console.log(`TABLEFLOW server running on port ${PORT}`);
-  });
-};
-
-startServer().catch((err) => {
-  console.error('Failed to boot TABLEFLOW server:', err);
-  process.exit(1);
-});
-
+export default app;
 export { app, server };

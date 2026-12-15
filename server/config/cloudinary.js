@@ -1,15 +1,32 @@
 import { v2 as cloudinary } from 'cloudinary';
 import fs from 'fs';
+import os from 'os';
 import path from 'path';
 import { fileURLToPath } from 'url';
 import { v4 as uuidv4 } from 'uuid';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
-const uploadsDir = path.join(__dirname, '..', 'uploads');
+const preferredUploadsDir = path.join(__dirname, '..', 'uploads');
+const tmpUploadsDir = path.join(os.tmpdir(), 'tableflow-uploads');
 
-if (!fs.existsSync(uploadsDir)) {
-  fs.mkdirSync(uploadsDir, { recursive: true });
+let uploadsDir = preferredUploadsDir;
+if (process.env.VERCEL || process.env.AWS_LAMBDA_FUNCTION_NAME) {
+  uploadsDir = tmpUploadsDir;
+}
+try {
+  if (!fs.existsSync(uploadsDir)) {
+    fs.mkdirSync(uploadsDir, { recursive: true });
+  }
+} catch {
+  uploadsDir = tmpUploadsDir;
+  try {
+    if (!fs.existsSync(uploadsDir)) {
+      fs.mkdirSync(uploadsDir, { recursive: true });
+    }
+  } catch {
+    // Ignore if filesystem is completely locked down; base64/Cloudinary still works
+  }
 }
 
 const isCloudinaryConfigured = () =>
@@ -48,6 +65,16 @@ export const uploadImageBuffer = async (file, folder = 'tableflow') => {
       );
       stream.end(file.buffer);
     });
+  }
+
+  // On read-only/serverless environments without Cloudinary keys, inline safely as Data URI
+  if (process.env.VERCEL || process.env.AWS_LAMBDA_FUNCTION_NAME) {
+    const mime = file.mimetype || 'image/png';
+    return {
+      url: `data:${mime};base64,${file.buffer.toString('base64')}`,
+      publicId: `inline_${uuidv4()}`,
+      provider: 'inline',
+    };
   }
 
   // Local fallback storage so uploads work out-of-the-box without external keys
