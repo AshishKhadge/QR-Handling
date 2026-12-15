@@ -7,12 +7,13 @@ let isUsingMemoryDb = false;
 export const connectDB = async () => {
   const uri = process.env.MONGODB_URI || 'mongodb://127.0.0.1:27017/tableflow';
   const allowFallback = process.env.FALLBACK_MEMORY_DB !== 'false';
+  const isRemoteSrv = uri.startsWith('mongodb+srv://');
 
   try {
     await mongoose.connect(uri, {
-      serverSelectionTimeoutMS: 3500,
+      serverSelectionTimeoutMS: isRemoteSrv ? 12000 : 3500,
     });
-    console.log(`MongoDB connected: ${mongoose.connection.host}`);
+    console.log(`MongoDB connected: ${mongoose.connection.host} (db: ${mongoose.connection.name})`);
     return { mode: 'external', uri };
   } catch (err) {
     if (!allowFallback) {
