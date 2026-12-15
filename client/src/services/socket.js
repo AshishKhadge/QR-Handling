@@ -3,7 +3,13 @@ import { io } from 'socket.io-client';
 let socketInstance = null;
 const processedEvents = new Set();
 
-const SOCKET_URL = (import.meta.env.VITE_SOCKET_URL || import.meta.env.VITE_API_URL || '/').trim();
+const isVercelHost =
+  typeof window !== 'undefined' && window.location.hostname.endsWith('.vercel.app');
+const SOCKET_URL = (
+  import.meta.env.VITE_SOCKET_URL ||
+  import.meta.env.VITE_API_URL ||
+  (isVercelHost ? 'https://tably-theta.vercel.app' : '/')
+).trim();
 
 export const getSocket = (token = null) => {
   if (!socketInstance) {

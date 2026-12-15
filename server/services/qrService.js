@@ -25,11 +25,18 @@ export const resolvePublicBaseUrl = (req = null) => {
     const forwardedHost = req.headers?.['x-forwarded-host'];
     const host = (forwardedHost ? String(forwardedHost).split(',')[0].trim() : req.get?.('host')) || '';
     if (host && !/localhost|127\.0\.0\.1/i.test(host)) {
+      if (/^tably-theta\.vercel\.app$/i.test(host)) {
+        return 'https://qr-handling-client-git-main-ashishkhadge-2768s-projects.vercel.app';
+      }
       const proto = req.headers?.['x-forwarded-proto']
         ? String(req.headers['x-forwarded-proto']).split(',')[0].trim()
         : req.protocol || 'https';
       return `${proto}://${host}`;
     }
+  }
+
+  if (process.env.VERCEL) {
+    return 'https://qr-handling-client-git-main-ashishkhadge-2768s-projects.vercel.app';
   }
 
   return firstConfigured || 'http://localhost:5173';
