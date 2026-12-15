@@ -1130,23 +1130,31 @@ export default function CustomerOrderPage() {
                               </p>
                             </div>
 
-                            <div className="flex items-end justify-between gap-2 mt-2.5">
-                              <span className="font-bold text-[15px] sm:text-base text-[#722f37] pb-0.5">
+                            <div className="flex items-center justify-between gap-1.5 sm:gap-2 mt-2.5">
+                              <span className="font-bold text-[14px] sm:text-base text-[#722f37] whitespace-nowrap">
                                 {formatINR(item.priceINR)}
                               </span>
 
                               {!item.isAvailable ? (
-                                <span className="text-[11px] font-semibold text-red-700 px-2.5 py-1 rounded-lg bg-red-50">
+                                <span className="text-[11px] font-semibold text-red-700 px-2.5 py-1 rounded-lg bg-red-50 whitespace-nowrap">
                                   Sold Out
                                 </span>
                               ) : (
-                                <div className="flex flex-col items-stretch gap-1.5 w-[96px] shrink-0">
+                                <div className="flex flex-row items-center gap-1.5 shrink-0">
+                                  <button
+                                    type="button"
+                                    onClick={() => openCustomizeModal(item)}
+                                    className="px-2 sm:px-2.5 py-1.5 rounded-xl bg-[#fbf8f2] hover:bg-[#e8dcc6]/70 border border-[#b7a89a]/70 text-[#722f37] text-[11px] font-semibold whitespace-nowrap inline-flex items-center justify-center h-8 transition"
+                                  >
+                                    Customize
+                                  </button>
+
                                   {qty > 0 ? (
-                                    <div className="inline-flex items-center justify-between rounded-xl bg-[#722f37] text-[#e8dcc6] shadow-sm overflow-hidden h-8">
+                                    <div className="inline-flex items-center justify-between rounded-xl bg-[#722f37] text-[#e8dcc6] shadow-sm overflow-hidden h-8 min-w-[74px]">
                                       <button
                                         type="button"
                                         onClick={() => decrementMenuItemFromCard(item._id)}
-                                        className="w-7 h-full flex items-center justify-center hover:bg-[#592128] active:bg-[#592128]"
+                                        className="w-6 sm:w-7 h-full flex items-center justify-center hover:bg-[#592128] active:bg-[#592128]"
                                         aria-label="Decrease quantity"
                                       >
                                         <FiMinus className="w-3 h-3" />
@@ -1157,7 +1165,7 @@ export default function CustomerOrderPage() {
                                       <button
                                         type="button"
                                         onClick={() => addDefaultItem(item)}
-                                        className="w-7 h-full flex items-center justify-center hover:bg-[#592128] active:bg-[#592128]"
+                                        className="w-6 sm:w-7 h-full flex items-center justify-center hover:bg-[#592128] active:bg-[#592128]"
                                         aria-label="Increase quantity"
                                       >
                                         <FiPlus className="w-3 h-3" />
@@ -1167,20 +1175,12 @@ export default function CustomerOrderPage() {
                                     <button
                                       type="button"
                                       onClick={() => addDefaultItem(item)}
-                                      className="w-full py-1.5 px-2.5 rounded-xl bg-[#722f37] hover:bg-[#592128] active:scale-95 text-[#e8dcc6] text-xs font-semibold inline-flex items-center justify-center gap-1 transition shadow-sm h-8"
+                                      className="px-2.5 sm:px-3 py-1.5 rounded-xl bg-[#722f37] hover:bg-[#592128] active:scale-95 text-[#e8dcc6] text-[11px] sm:text-xs font-semibold inline-flex items-center justify-center gap-1 whitespace-nowrap transition shadow-sm h-8"
                                     >
                                       <FiPlus className="w-3.5 h-3.5" />
                                       <span>Add</span>
                                     </button>
                                   )}
-
-                                  <button
-                                    type="button"
-                                    onClick={() => openCustomizeModal(item)}
-                                    className="w-full py-1 px-2 rounded-lg bg-[#fbf8f2] hover:bg-[#e8dcc6]/70 border border-[#b7a89a]/70 text-[#722f37] text-[11px] font-semibold text-center leading-tight transition"
-                                  >
-                                    Customize
-                                  </button>
                                 </div>
                               )}
                             </div>
