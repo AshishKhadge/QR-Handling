@@ -20,7 +20,6 @@ import {
   FiSearch,
   FiShoppingBag,
   FiShoppingCart,
-  FiSliders,
   FiStar,
   FiTrash2,
   FiUserCheck,
@@ -1085,17 +1084,17 @@ export default function CustomerOrderPage() {
                           layout
                           initial={{ opacity: 0, y: 6 }}
                           animate={{ opacity: 1, y: 0 }}
-                          className={`group bg-white border border-[#b7a89a]/40 rounded-2xl p-3.5 flex gap-3.5 shadow-[0_2px_10px_rgba(53,37,30,0.05)] transition-all duration-200 ${
+                          className={`group bg-white border border-[#b7a89a]/40 rounded-2xl p-3.5 flex flex-col justify-between shadow-[0_2px_10px_rgba(53,37,30,0.05)] transition-all duration-200 ${
                             !item.isAvailable
                               ? 'opacity-60 grayscale'
                               : 'hover:shadow-[0_6px_20px_rgba(114,47,55,0.10)] hover:border-[#722f37]/35 active:border-[#722f37]'
                           }`}
                         >
-                          {/* Left Column: Food Image + Matching-Height Price Pill */}
-                          <div className="flex flex-col justify-between items-center shrink-0 w-24 sm:w-28">
+                          {/* Top Row: Food Image + Dish Details */}
+                          <div className="flex gap-3.5 items-start">
                             <div
                               onClick={() => item.isAvailable && openCustomizeModal(item)}
-                              className="w-24 h-24 sm:w-28 sm:h-28 rounded-xl overflow-hidden bg-[#e8dcc6] cursor-pointer relative shadow-sm ring-1 ring-[#b7a89a]/35"
+                              className="w-24 h-24 sm:w-28 sm:h-28 rounded-xl overflow-hidden bg-[#e8dcc6] shrink-0 cursor-pointer relative shadow-sm ring-1 ring-[#b7a89a]/35"
                             >
                               {item.image ? (
                                 <img
@@ -1117,18 +1116,9 @@ export default function CustomerOrderPage() {
                               )}
                             </div>
 
-                            <div className="w-full h-9 mt-2.5 rounded-xl bg-[#fbf8f2] border border-[#b7a89a]/50 flex items-center justify-center px-2">
-                              <span className="font-bold text-[15px] text-[#722f37] tracking-tight whitespace-nowrap">
-                                {formatINR(item.priceINR)}
-                              </span>
-                            </div>
-                          </div>
-
-                          {/* Right Column: Dish Info + Action Buttons */}
-                          <div className="flex-1 min-w-0 flex flex-col justify-between">
                             <div
                               onClick={() => item.isAvailable && openCustomizeModal(item)}
-                              className="cursor-pointer"
+                              className="flex-1 min-w-0 cursor-pointer pt-0.5"
                             >
                               <div className="flex items-center justify-between gap-2">
                                 <div className="flex items-center gap-1.5 min-w-0">
@@ -1143,19 +1133,28 @@ export default function CustomerOrderPage() {
                                 </span>
                               </div>
 
-                              <h3 className="font-serif font-bold text-[15px] sm:text-[17px] text-[#35251E] group-hover:text-[#722f37] transition-colors mt-1.5 leading-snug line-clamp-1">
+                              <h3 className="font-serif font-bold text-[15px] sm:text-[17px] text-[#35251E] group-hover:text-[#722f37] transition-colors mt-1.5 leading-snug line-clamp-2">
                                 {item.name}
                               </h3>
                               <p className="text-[11px] sm:text-xs text-[#5c4b43]/90 line-clamp-2 mt-1 leading-relaxed">
                                 {item.description}
                               </p>
                             </div>
+                          </div>
 
-                            <div className="pt-2.5 mt-2 border-t border-[#e8dcc6]/70">
+                          {/* Bottom Row: Full-Width Divider + Price Under Image + 2 Equal Buttons */}
+                          <div className="mt-3 pt-2.5 border-t border-[#e8dcc6] flex items-center gap-3.5">
+                            <div className="w-24 sm:w-28 shrink-0 text-center">
+                              <span className="font-bold text-base sm:text-lg text-[#722f37] tracking-tight whitespace-nowrap">
+                                {formatINR(item.priceINR)}
+                              </span>
+                            </div>
+
+                            <div className="flex-1 min-w-0">
                               {!item.isAvailable ? (
-                                <div className="h-9 flex items-center">
+                                <div className="h-9 flex items-center justify-end">
                                   <span className="inline-block text-[11px] font-semibold text-red-700 px-3 py-1.5 rounded-xl bg-red-50 border border-red-200 whitespace-nowrap">
-                                    Currently Sold Out
+                                    Sold Out
                                   </span>
                                 </div>
                               ) : (
@@ -1163,10 +1162,9 @@ export default function CustomerOrderPage() {
                                   <button
                                     type="button"
                                     onClick={() => openCustomizeModal(item)}
-                                    className="w-full px-2 py-1.5 rounded-xl bg-[#fbf8f2] hover:bg-[#e8dcc6]/70 border border-[#722f37]/30 hover:border-[#722f37]/60 text-[#722f37] text-[11px] sm:text-xs font-semibold whitespace-nowrap inline-flex items-center justify-center gap-1 h-9 transition"
+                                    className="w-full px-2 py-1.5 rounded-xl bg-[#fbf8f2] hover:bg-[#e8dcc6]/70 border border-[#722f37]/30 hover:border-[#722f37]/60 text-[#722f37] text-xs font-semibold whitespace-nowrap inline-flex items-center justify-center h-9 transition"
                                   >
-                                    <FiSliders className="w-3.5 h-3.5 shrink-0" />
-                                    <span>Customize</span>
+                                    Customize
                                   </button>
 
                                   {qty > 0 ? (
@@ -1195,9 +1193,9 @@ export default function CustomerOrderPage() {
                                     <button
                                       type="button"
                                       onClick={() => addDefaultItem(item)}
-                                      className="w-full px-3 py-1.5 rounded-xl bg-[#722f37] hover:bg-[#592128] active:scale-95 text-[#FFF4DF] text-[11px] sm:text-xs font-semibold inline-flex items-center justify-center gap-1 whitespace-nowrap transition shadow-wine h-9"
+                                      className="w-full px-2 py-1.5 rounded-xl bg-[#722f37] hover:bg-[#592128] active:scale-95 text-[#FFF4DF] text-xs font-semibold inline-flex items-center justify-center gap-1 whitespace-nowrap transition shadow-wine h-9"
                                     >
-                                      <FiPlus className="w-3.5 h-3.5" />
+                                      <FiPlus className="w-3.5 h-3.5 shrink-0" />
                                       <span>Add</span>
                                     </button>
                                   )}
