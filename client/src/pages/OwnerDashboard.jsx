@@ -1856,7 +1856,7 @@ export default function OwnerDashboard() {
                 `${window.location.origin}${previewQrTable.qrCode?.targetPath || ''}`}
             </p>
             <a
-              href={previewQrTable.qrCode?.targetPath}
+              href={previewQrTable.qrCode?.fullUrl || previewQrTable.qrCode?.targetPath}
               target="_blank"
               rel="noreferrer"
               className="inline-flex items-center gap-2 px-5 py-2.5 rounded-xl bg-[#722f37] text-[#e8dcc6] text-xs font-semibold"
