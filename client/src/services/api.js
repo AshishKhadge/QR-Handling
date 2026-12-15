@@ -1,6 +1,7 @@
 import axios from 'axios';
 
-const TOKEN_KEY = 'tableflow_token';
+export const TOKEN_KEY = 'tableflow_token';
+const SESSION_CACHE_KEY = 'tableflow_session_cache';
 
 export const getAuthToken = () =>
   sessionStorage.getItem(TOKEN_KEY) || localStorage.getItem(TOKEN_KEY);
@@ -15,9 +16,37 @@ export const pinTabAuthToken = (token) => {
   if (token) sessionStorage.setItem(TOKEN_KEY, token);
 };
 
+export const getCachedSession = () => {
+  try {
+    const raw = localStorage.getItem(SESSION_CACHE_KEY);
+    return raw ? JSON.parse(raw) : null;
+  } catch {
+    return null;
+  }
+};
+
+export const setCachedSession = (data) => {
+  try {
+    if (data?.user) {
+      localStorage.setItem(
+        SESSION_CACHE_KEY,
+        JSON.stringify({
+          user: data.user,
+          restaurant: data.restaurant || null,
+          subscription: data.subscription || null,
+          entitlements: data.entitlements || data.subscription?.entitlements || null,
+        })
+      );
+    }
+  } catch {
+    // ignore storage quota errors
+  }
+};
+
 export const clearAuthToken = () => {
   sessionStorage.removeItem(TOKEN_KEY);
   localStorage.removeItem(TOKEN_KEY);
+  localStorage.removeItem(SESSION_CACHE_KEY);
 };
 
 const ENV_API_BASE = (import.meta.env.VITE_API_URL || '').trim().replace(/\/$/, '');

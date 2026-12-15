@@ -4,16 +4,18 @@ import Restaurant from '../models/Restaurant.js';
 import { ApiError, asyncHandler } from './errorHandler.js';
 import { evaluateSubscriptionAccess } from '../utils/subscriptionGuard.js';
 
-export const signToken = (user) =>
-  jwt.sign(
-    {
-      id: user._id,
-      role: user.role,
-      restaurantId: user.restaurantId || null,
-    },
-    process.env.JWT_SECRET || 'tableflow_super_secret_jwt_key_change_in_production_2026',
-    { expiresIn: process.env.JWT_EXPIRES_IN || '7d' }
-  );
+export const signToken = (user) => {
+  const payload = {
+    id: user._id,
+    role: user.role,
+    restaurantId: user.restaurantId || null,
+  };
+  const secret = process.env.JWT_SECRET || 'tableflow_super_secret_jwt_key_change_in_production_2026';
+  const expiresIn = (process.env.JWT_EXPIRES_IN || 'never').trim();
+  return expiresIn.toLowerCase() === 'never'
+    ? jwt.sign(payload, secret)
+    : jwt.sign(payload, secret, { expiresIn });
+};
 
 export const protect = asyncHandler(async (req, res, next) => {
   let token = null;

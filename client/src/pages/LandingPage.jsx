@@ -2,6 +2,8 @@ import React, { useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { FiMenu, FiX } from 'react-icons/fi';
 import api from '../services/api';
+import { useAuth } from '../context/AuthContext';
+import { getRoleRoute } from '../utils/format';
 import BrandLogo from '../components/common/BrandLogo';
 import HeroScene from '../components/landing/HeroScene';
 import HowItWorksStory from '../components/landing/HowItWorksStory';
@@ -9,6 +11,7 @@ import InteractiveShowcases from '../components/landing/InteractiveShowcases';
 import FeaturesAndPricing from '../components/landing/FeaturesAndPricing';
 
 export default function LandingPage() {
+  const { user } = useAuth();
   const [plans, setPlans] = useState([]);
   const [showcase, setShowcase] = useState(null);
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
@@ -60,18 +63,29 @@ export default function LandingPage() {
             >
               Live QR Demo
             </Link>
-            <Link
-              to="/login"
-              className="px-2.5 sm:px-4 py-1.5 sm:py-2 rounded-xl border border-[#b7a89a] text-[11px] sm:text-xs font-semibold text-[#35251E] hover:border-[#722f37] transition"
-            >
-              Sign In
-            </Link>
-            <Link
-              to="/register"
-              className="px-2.5 sm:px-4 py-1.5 sm:py-2 rounded-xl bg-[#722f37] hover:bg-[#592128] text-[#e8dcc6] text-[11px] sm:text-xs font-semibold shadow-wine transition"
-            >
-              Start Trial
-            </Link>
+            {user ? (
+              <Link
+                to={getRoleRoute(user.role)}
+                className="px-3 sm:px-4 py-1.5 sm:py-2 rounded-xl bg-[#722f37] hover:bg-[#592128] text-[#e8dcc6] text-[11px] sm:text-xs font-semibold shadow-wine transition"
+              >
+                Go to Dashboard →
+              </Link>
+            ) : (
+              <>
+                <Link
+                  to="/login"
+                  className="px-2.5 sm:px-4 py-1.5 sm:py-2 rounded-xl border border-[#b7a89a] text-[11px] sm:text-xs font-semibold text-[#35251E] hover:border-[#722f37] transition"
+                >
+                  Sign In
+                </Link>
+                <Link
+                  to="/register"
+                  className="px-2.5 sm:px-4 py-1.5 sm:py-2 rounded-xl bg-[#722f37] hover:bg-[#592128] text-[#e8dcc6] text-[11px] sm:text-xs font-semibold shadow-wine transition"
+                >
+                  Start Trial
+                </Link>
+              </>
+            )}
             <button
               onClick={() => setMobileMenuOpen((v) => !v)}
               className="md:hidden p-2 rounded-xl border border-[#b7a89a]/60 bg-white text-[#722f37]"

@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { Link, useNavigate } from 'react-router-dom';
+import { Link, Navigate, useNavigate } from 'react-router-dom';
 import { motion } from 'framer-motion';
 import { FiArrowRight, FiKey, FiLock, FiMail, FiUser } from 'react-icons/fi';
 import { useAuth } from '../context/AuthContext';
@@ -17,13 +17,17 @@ const DEMO_ACCOUNTS = [
 ];
 
 export function LoginPage() {
-  const { login } = useAuth();
+  const { user, loading: authLoading, login } = useAuth();
   const { addToast } = useToast();
   const navigate = useNavigate();
 
   const [email, setEmail] = useState('owner@royalspice.in');
   const [password, setPassword] = useState('Password@123');
   const [loading, setLoading] = useState(false);
+
+  if (!authLoading && user) {
+    return <Navigate to={getRoleRoute(user.role)} replace />;
+  }
 
   const handleSubmit = async (e) => {
     e.preventDefault();
@@ -177,7 +181,7 @@ export function LoginPage() {
 }
 
 export function RegisterPage() {
-  const { registerRestaurant } = useAuth();
+  const { user, loading: authLoading, registerRestaurant } = useAuth();
   const { addToast } = useToast();
   const navigate = useNavigate();
 
@@ -191,6 +195,10 @@ export function RegisterPage() {
     planName: 'Professional',
   });
   const [loading, setLoading] = useState(false);
+
+  if (!authLoading && user) {
+    return <Navigate to={getRoleRoute(user.role)} replace />;
+  }
 
   const handleSubmit = async (e) => {
     e.preventDefault();
