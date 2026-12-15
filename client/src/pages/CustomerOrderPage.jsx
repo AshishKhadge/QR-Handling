@@ -20,6 +20,7 @@ import {
   FiSearch,
   FiShoppingBag,
   FiShoppingCart,
+  FiSliders,
   FiStar,
   FiTrash2,
   FiUserCheck,
@@ -1084,75 +1085,92 @@ export default function CustomerOrderPage() {
                           layout
                           initial={{ opacity: 0, y: 6 }}
                           animate={{ opacity: 1, y: 0 }}
-                          className={`bg-white border border-[#b7a89a]/45 rounded-2xl p-3 flex gap-3 shadow-sm transition ${
-                            !item.isAvailable ? 'opacity-60 grayscale' : 'active:border-[#722f37]'
+                          className={`group bg-white border border-[#b7a89a]/40 rounded-2xl p-3.5 flex gap-3.5 shadow-[0_2px_10px_rgba(53,37,30,0.05)] transition-all duration-200 ${
+                            !item.isAvailable
+                              ? 'opacity-60 grayscale'
+                              : 'hover:shadow-[0_6px_20px_rgba(114,47,55,0.10)] hover:border-[#722f37]/35 active:border-[#722f37]'
                           }`}
                         >
-                          {/* Left Column: Food Image + Price Under Image */}
-                          <div className="flex flex-col items-center shrink-0 w-20 sm:w-28">
+                          {/* Left Column: Food Image + Matching-Height Price Pill */}
+                          <div className="flex flex-col justify-between items-center shrink-0 w-24 sm:w-28">
                             <div
                               onClick={() => item.isAvailable && openCustomizeModal(item)}
-                              className="w-20 h-20 sm:w-28 sm:h-28 rounded-xl overflow-hidden bg-[#e8dcc6] cursor-pointer relative"
+                              className="w-24 h-24 sm:w-28 sm:h-28 rounded-xl overflow-hidden bg-[#e8dcc6] cursor-pointer relative shadow-sm ring-1 ring-[#b7a89a]/35"
                             >
                               {item.image ? (
                                 <img
                                   src={item.image}
                                   alt={item.name}
                                   loading="lazy"
-                                  className="w-full h-full object-cover"
+                                  className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-300"
                                 />
                               ) : (
-                                <div className="w-full h-full flex items-center justify-center text-[#722f37] font-serif font-bold text-xl">
+                                <div className="w-full h-full flex items-center justify-center text-[#722f37] font-serif font-bold text-2xl">
                                   {item.name.charAt(0)}
                                 </div>
                               )}
+                              <div className="absolute inset-x-0 bottom-0 h-8 bg-gradient-to-t from-black/30 to-transparent pointer-events-none" />
                               {item.isPopular && (
-                                <span className="absolute top-1.5 left-1.5 px-1.5 py-0.5 rounded-full bg-[#D5A64A] text-[#35251E] text-[9px] font-bold uppercase tracking-wider shadow-sm">
-                                  Popular
+                                <span className="absolute top-1.5 left-1.5 px-2 py-0.5 rounded-full bg-[#D5A64A] text-[#35251E] text-[9px] font-bold uppercase tracking-wider shadow-sm">
+                                  ★ Popular
                                 </span>
                               )}
                             </div>
-                            <span className="mt-1.5 font-bold text-[15px] sm:text-base text-[#722f37] whitespace-nowrap">
-                              {formatINR(item.priceINR)}
-                            </span>
+
+                            <div className="w-full h-9 mt-2.5 rounded-xl bg-[#fbf8f2] border border-[#b7a89a]/50 flex items-center justify-center px-2">
+                              <span className="font-bold text-[15px] text-[#722f37] tracking-tight whitespace-nowrap">
+                                {formatINR(item.priceINR)}
+                              </span>
+                            </div>
                           </div>
 
+                          {/* Right Column: Dish Info + Action Buttons */}
                           <div className="flex-1 min-w-0 flex flex-col justify-between">
                             <div
                               onClick={() => item.isAvailable && openCustomizeModal(item)}
                               className="cursor-pointer"
                             >
-                              <div className="flex items-center gap-1.5">
-                                <VegBadge isVeg={item.isVeg} />
-                                <span className="text-[10px] font-medium text-[#8d7d6f]">
-                                  {item.prepTimeMins}m • {item.spiceLevel}
+                              <div className="flex items-center justify-between gap-2">
+                                <div className="flex items-center gap-1.5 min-w-0">
+                                  <VegBadge isVeg={item.isVeg} />
+                                  <span className="px-2 py-0.5 rounded-full bg-[#fbf8f2] border border-[#e8dcc6] text-[10px] font-semibold text-[#5c4b43] truncate">
+                                    {item.spiceLevel}
+                                  </span>
+                                </div>
+                                <span className="inline-flex items-center gap-1 text-[10px] font-medium text-[#8d7d6f] whitespace-nowrap shrink-0">
+                                  <FiClock className="w-3 h-3 text-[#722f37]/80" />
+                                  {item.prepTimeMins}m
                                 </span>
                               </div>
-                              <h3 className="font-serif font-bold text-[15px] sm:text-base text-[#35251E] mt-1 leading-snug line-clamp-1">
+
+                              <h3 className="font-serif font-bold text-[15px] sm:text-[17px] text-[#35251E] group-hover:text-[#722f37] transition-colors mt-1.5 leading-snug line-clamp-1">
                                 {item.name}
                               </h3>
-                              <p className="text-[11px] sm:text-xs text-[#5c4b43] line-clamp-2 mt-0.5 leading-relaxed">
+                              <p className="text-[11px] sm:text-xs text-[#5c4b43]/90 line-clamp-2 mt-1 leading-relaxed">
                                 {item.description}
                               </p>
                             </div>
 
-                            <div className="mt-2.5">
+                            <div className="pt-2.5 mt-2 border-t border-[#e8dcc6]/70">
                               {!item.isAvailable ? (
-                                <span className="inline-block text-[11px] font-semibold text-red-700 px-3 py-1.5 rounded-xl bg-red-50 whitespace-nowrap">
-                                  Sold Out
-                                </span>
+                                <div className="h-9 flex items-center">
+                                  <span className="inline-block text-[11px] font-semibold text-red-700 px-3 py-1.5 rounded-xl bg-red-50 border border-red-200 whitespace-nowrap">
+                                    Currently Sold Out
+                                  </span>
+                                </div>
                               ) : (
                                 <div className="grid grid-cols-2 gap-2">
                                   <button
                                     type="button"
                                     onClick={() => openCustomizeModal(item)}
-                                    className="w-full px-2.5 py-1.5 rounded-xl bg-[#fbf8f2] hover:bg-[#e8dcc6]/70 border border-[#b7a89a]/70 text-[#722f37] text-xs font-semibold whitespace-nowrap inline-flex items-center justify-center h-9 transition"
+                                    className="w-full px-2 py-1.5 rounded-xl bg-[#fbf8f2] hover:bg-[#e8dcc6]/70 border border-[#722f37]/30 hover:border-[#722f37]/60 text-[#722f37] text-[11px] sm:text-xs font-semibold whitespace-nowrap inline-flex items-center justify-center gap-1 h-9 transition"
                                   >
-                                    Customize
+                                    <FiSliders className="w-3.5 h-3.5 shrink-0" />
+                                    <span>Customize</span>
                                   </button>
 
                                   {qty > 0 ? (
-                                    <div className="w-full inline-flex items-center justify-between rounded-xl bg-[#722f37] text-[#e8dcc6] shadow-sm overflow-hidden h-9">
+                                    <div className="w-full inline-flex items-center justify-between rounded-xl bg-[#722f37] text-[#FFF4DF] shadow-wine overflow-hidden h-9">
                                       <button
                                         type="button"
                                         onClick={() => decrementMenuItemFromCard(item._id)}
@@ -1177,7 +1195,7 @@ export default function CustomerOrderPage() {
                                     <button
                                       type="button"
                                       onClick={() => addDefaultItem(item)}
-                                      className="w-full px-3 py-1.5 rounded-xl bg-[#722f37] hover:bg-[#592128] active:scale-95 text-[#e8dcc6] text-xs font-semibold inline-flex items-center justify-center gap-1 whitespace-nowrap transition shadow-sm h-9"
+                                      className="w-full px-3 py-1.5 rounded-xl bg-[#722f37] hover:bg-[#592128] active:scale-95 text-[#FFF4DF] text-[11px] sm:text-xs font-semibold inline-flex items-center justify-center gap-1 whitespace-nowrap transition shadow-wine h-9"
                                     >
                                       <FiPlus className="w-3.5 h-3.5" />
                                       <span>Add</span>
