@@ -4,6 +4,10 @@ import archiver from 'archiver';
 import crypto from 'crypto';
 import QRCode from '../models/QRCode.js';
 
+const PRODUCTION_CLIENT_URL = 'https://qr-handling-client.vercel.app';
+const isVercelPreviewUrl = (url = '') =>
+  /qr-handling-client-(?:git-|[\w-]+-ashishkhadge)/i.test(url);
+
 export const resolvePublicBaseUrl = (req = null) => {
   const rawConfigured = (process.env.PUBLIC_APP_URL || process.env.CLIENT_URL || '').trim();
   const firstConfigured = rawConfigured
@@ -12,21 +16,21 @@ export const resolvePublicBaseUrl = (req = null) => {
     .find(Boolean) || '';
   const isLocalConfigured = !firstConfigured || /localhost|127\.0\.0\.1/i.test(firstConfigured);
 
-  if (firstConfigured && !isLocalConfigured) {
+  if (firstConfigured && !isLocalConfigured && !isVercelPreviewUrl(firstConfigured)) {
     return firstConfigured;
   }
 
   if (req) {
     const origin = (req.headers?.origin || '').trim().replace(/\/$/, '');
     if (origin && !/localhost|127\.0\.0\.1/i.test(origin)) {
-      return origin;
+      return isVercelPreviewUrl(origin) ? PRODUCTION_CLIENT_URL : origin;
     }
 
     const forwardedHost = req.headers?.['x-forwarded-host'];
     const host = (forwardedHost ? String(forwardedHost).split(',')[0].trim() : req.get?.('host')) || '';
     if (host && !/localhost|127\.0\.0\.1/i.test(host)) {
-      if (/^tably-theta\.vercel\.app$/i.test(host)) {
-        return 'https://qr-handling-client-git-main-ashishkhadge-2768s-projects.vercel.app';
+      if (/^tably-theta\.vercel\.app$/i.test(host) || isVercelPreviewUrl(host)) {
+        return PRODUCTION_CLIENT_URL;
       }
       const proto = req.headers?.['x-forwarded-proto']
         ? String(req.headers['x-forwarded-proto']).split(',')[0].trim()
@@ -35,8 +39,8 @@ export const resolvePublicBaseUrl = (req = null) => {
     }
   }
 
-  if (process.env.VERCEL) {
-    return 'https://qr-handling-client-git-main-ashishkhadge-2768s-projects.vercel.app';
+  if (process.env.VERCEL || isVercelPreviewUrl(firstConfigured)) {
+    return PRODUCTION_CLIENT_URL;
   }
 
   return firstConfigured || 'http://localhost:5173';
