@@ -966,11 +966,11 @@ export default function CustomerOrderPage() {
                 </div>
 
                 {/* Dietary Filter: All / Veg / Non-Veg */}
-                <div className="inline-flex items-center p-1 rounded-xl bg-white border border-[#b7a89a]/60 gap-1 shrink-0 self-start sm:self-auto">
+                <div className="grid grid-cols-3 w-full sm:w-auto sm:inline-flex items-center p-1 rounded-xl bg-white border border-[#b7a89a]/60 gap-1 shrink-0">
                   <button
                     type="button"
                     onClick={() => setDietFilter('all')}
-                    className={`px-3 py-1.5 rounded-lg text-xs font-semibold transition min-h-[34px] ${
+                    className={`w-full sm:w-auto px-3 py-2 sm:py-1.5 rounded-lg text-xs font-semibold inline-flex items-center justify-center transition min-h-[36px] sm:min-h-[34px] ${
                       dietFilter === 'all'
                         ? 'bg-[#722f37] text-[#e8dcc6]'
                         : 'text-[#35251E] hover:bg-[#e8dcc6]/50'
@@ -981,7 +981,7 @@ export default function CustomerOrderPage() {
                   <button
                     type="button"
                     onClick={() => setDietFilter((d) => (d === 'veg' ? 'all' : 'veg'))}
-                    className={`px-3 py-1.5 rounded-lg text-xs font-semibold inline-flex items-center gap-1.5 transition min-h-[34px] border ${
+                    className={`w-full sm:w-auto px-3 py-2 sm:py-1.5 rounded-lg text-xs font-semibold inline-flex items-center justify-center gap-1.5 transition min-h-[36px] sm:min-h-[34px] border ${
                       dietFilter === 'veg'
                         ? 'bg-emerald-50 border-emerald-600 text-emerald-800'
                         : 'border-transparent text-[#35251E] hover:bg-emerald-50/50'
@@ -993,7 +993,7 @@ export default function CustomerOrderPage() {
                   <button
                     type="button"
                     onClick={() => setDietFilter((d) => (d === 'nonveg' ? 'all' : 'nonveg'))}
-                    className={`px-3 py-1.5 rounded-lg text-xs font-semibold inline-flex items-center gap-1.5 transition min-h-[34px] border ${
+                    className={`w-full sm:w-auto px-3 py-2 sm:py-1.5 rounded-lg text-xs font-semibold inline-flex items-center justify-center gap-1.5 transition min-h-[36px] sm:min-h-[34px] border ${
                       dietFilter === 'nonveg'
                         ? 'bg-red-50 border-red-600 text-red-800'
                         : 'border-transparent text-[#35251E] hover:bg-red-50/50'
