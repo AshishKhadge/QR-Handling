@@ -19,7 +19,9 @@ export const connectDB = async () => {
   globalThis._tableflowDbPromise = (async () => {
     try {
       await mongoose.connect(uri, {
-        serverSelectionTimeoutMS: isRemoteSrv ? 12000 : 3500,
+        serverSelectionTimeoutMS: isRemoteSrv ? 8000 : 3500,
+        family: 4,
+        maxPoolSize: 5,
       });
       console.log(`MongoDB connected: ${mongoose.connection.host} (db: ${mongoose.connection.name})`);
       return { mode: 'external', uri };
