@@ -20,6 +20,7 @@ import {
   FiSearch,
   FiShoppingBag,
   FiShoppingCart,
+  FiSliders,
   FiStar,
   FiTrash2,
   FiUserCheck,
@@ -1111,17 +1112,35 @@ export default function CustomerOrderPage() {
                           layout
                           initial={{ opacity: 0, y: 6 }}
                           animate={{ opacity: 1, y: 0 }}
-                          className={`group bg-white border border-[#b7a89a]/40 rounded-2xl p-3.5 flex flex-col justify-between shadow-[0_2px_10px_rgba(53,37,30,0.05)] transition-all duration-200 ${
+                          className={`group relative overflow-hidden bg-[#FFFDF9] border border-[#b7a89a]/40 rounded-3xl p-3.5 sm:p-4 flex flex-col justify-between shadow-[0_4px_18px_rgba(53,37,30,0.06)] transition-all duration-200 ${
                             !item.isAvailable
                               ? 'opacity-60 grayscale'
-                              : 'hover:shadow-[0_6px_20px_rgba(114,47,55,0.10)] hover:border-[#722f37]/35 active:border-[#722f37]'
+                              : 'hover:shadow-[0_10px_28px_rgba(114,47,55,0.12)] hover:border-[#722f37]/35 active:border-[#722f37]'
                           }`}
                         >
-                          {/* Top Row: Food Image + Dish Details */}
-                          <div className="flex gap-3.5 items-start">
+                          {/* Subtle Editorial Corner Swoops & Leaf Watermark */}
+                          <div className="pointer-events-none absolute -top-5 -left-5 w-16 h-16 rounded-br-[40px] bg-[#722f37]/90 opacity-90" />
+                          <div className="pointer-events-none absolute -bottom-6 -right-6 w-24 h-16 rounded-tl-[48px] bg-[#722f37]/90 opacity-90" />
+                          <svg
+                            viewBox="0 0 80 120"
+                            fill="none"
+                            aria-hidden="true"
+                            className="pointer-events-none absolute right-2 top-1/2 -translate-y-1/2 w-16 h-24 text-[#722f37]/[0.07]"
+                          >
+                            <path
+                              d="M15 110C22 72 44 42 70 14M44 46C34 38 30 26 32 14C44 16 54 26 52 40M30 74C18 68 12 56 14 44C26 46 36 56 34 68M54 68C64 62 72 52 72 40C62 42 52 50 52 62"
+                              stroke="currentColor"
+                              strokeWidth="2.5"
+                              strokeLinecap="round"
+                              strokeLinejoin="round"
+                            />
+                          </svg>
+
+                          {/* Top Row: Large Food Image + Editorial Details */}
+                          <div className="relative z-10 flex gap-3 sm:gap-4 items-start">
                             <div
                               onClick={() => item.isAvailable && openCustomizeModal(item)}
-                              className="w-24 h-24 sm:w-28 sm:h-28 rounded-xl overflow-hidden bg-[#e8dcc6] shrink-0 cursor-pointer relative shadow-sm ring-1 ring-[#b7a89a]/35"
+                              className="w-24 h-24 sm:w-32 sm:h-32 rounded-2xl overflow-hidden bg-[#e8dcc6] shrink-0 cursor-pointer relative shadow-md ring-2 ring-white"
                             >
                               {item.image ? (
                                 <img
@@ -1135,7 +1154,6 @@ export default function CustomerOrderPage() {
                                   {item.name.charAt(0)}
                                 </div>
                               )}
-                              <div className="absolute inset-x-0 bottom-0 h-8 bg-gradient-to-t from-black/30 to-transparent pointer-events-none" />
                               {item.isPopular && (
                                 <span className="absolute top-1.5 left-1.5 px-2 py-0.5 rounded-full bg-[#D5A64A] text-[#35251E] text-[9px] font-bold uppercase tracking-wider shadow-sm">
                                   ★ Popular
@@ -1150,56 +1168,73 @@ export default function CustomerOrderPage() {
                               <div className="flex items-center justify-between gap-2">
                                 <div className="flex items-center gap-1.5 min-w-0">
                                   <VegBadge isVeg={item.isVeg} />
-                                  <span className="px-2 py-0.5 rounded-full bg-[#fbf8f2] border border-[#e8dcc6] text-[10px] font-semibold text-[#5c4b43] truncate">
+                                  <span className="px-2 py-0.5 rounded-full bg-[#e8dcc6]/70 border border-[#b7a89a]/40 text-[10px] font-semibold text-[#35251E] truncate">
                                     {item.spiceLevel}
                                   </span>
                                 </div>
-                                <span className="inline-flex items-center gap-1 text-[10px] font-medium text-[#8d7d6f] whitespace-nowrap shrink-0">
-                                  <FiClock className="w-3 h-3 text-[#722f37]/80" />
+                                <span className="inline-flex items-center gap-1 text-[11px] font-medium text-[#5c4b43] whitespace-nowrap shrink-0">
+                                  <FiClock className="w-3 h-3 text-[#722f37]" />
                                   {item.prepTimeMins}m
                                 </span>
                               </div>
 
-                              <h3 className="font-serif font-bold text-[15px] sm:text-[17px] text-[#35251E] group-hover:text-[#722f37] transition-colors mt-1.5 leading-snug line-clamp-2">
+                              <h3 className="font-serif font-bold text-base sm:text-xl text-[#35251E] group-hover:text-[#722f37] transition-colors mt-1.5 leading-snug line-clamp-2">
                                 {item.name}
                               </h3>
-                              <p className="text-[11px] sm:text-xs text-[#5c4b43]/90 line-clamp-2 mt-1 leading-relaxed">
+
+                              <div className="w-10 h-[3px] rounded-full bg-[#722f37] my-1.5 sm:my-2" />
+
+                              <p className="text-[11px] sm:text-[13px] text-[#5c4b43] line-clamp-2 leading-relaxed">
                                 {item.description}
                               </p>
                             </div>
                           </div>
 
-                          {/* Bottom Row: Full-Width Divider + Price Under Image + 2 Equal Buttons */}
-                          <div className="mt-3 pt-2.5 border-t border-[#e8dcc6] flex items-center gap-3.5">
-                            <div className="w-24 sm:w-28 shrink-0 text-center">
-                              <span className="font-bold text-base sm:text-lg text-[#722f37] tracking-tight whitespace-nowrap">
+                          {/* Bottom Row: Price + Curved Accent Under Image | Divider | Rounded Pill Buttons */}
+                          <div className="relative z-10 mt-3.5 flex items-center gap-3 sm:gap-4">
+                            <div className="w-24 sm:w-32 shrink-0 flex flex-col items-center justify-center">
+                              <span className="font-bold text-xl sm:text-2xl text-[#722f37] tracking-tight leading-none whitespace-nowrap">
                                 {formatINR(item.priceINR)}
                               </span>
+                              <svg
+                                viewBox="0 0 80 10"
+                                fill="none"
+                                aria-hidden="true"
+                                className="w-14 sm:w-16 h-2 text-[#D5A64A] mt-1"
+                              >
+                                <path
+                                  d="M4 7C26 2 54 2 76 6"
+                                  stroke="currentColor"
+                                  strokeWidth="2.5"
+                                  strokeLinecap="round"
+                                />
+                              </svg>
                             </div>
 
-                            <div className="flex-1 min-w-0">
+                            <div className="flex-1 min-w-0 border-l border-[#e8dcc6] pl-2.5 sm:pl-3.5">
                               {!item.isAvailable ? (
-                                <div className="h-9 flex items-center justify-end">
-                                  <span className="inline-block text-[11px] font-semibold text-red-700 px-3 py-1.5 rounded-xl bg-red-50 border border-red-200 whitespace-nowrap">
+                                <div className="h-9 sm:h-10 flex items-center justify-end">
+                                  <span className="inline-block text-[11px] font-semibold text-red-700 px-3 py-1.5 rounded-full bg-red-50 border border-red-200 whitespace-nowrap">
                                     Sold Out
                                   </span>
                                 </div>
                               ) : (
-                                <div className="grid grid-cols-2 gap-2">
+                                <div className="grid grid-cols-2 gap-1.5 sm:gap-2">
                                   <button
                                     type="button"
                                     onClick={() => openCustomizeModal(item)}
-                                    className="w-full px-2 py-1.5 rounded-xl bg-[#fbf8f2] hover:bg-[#e8dcc6]/70 border border-[#722f37]/30 hover:border-[#722f37]/60 text-[#722f37] text-xs font-semibold whitespace-nowrap inline-flex items-center justify-center h-9 transition"
+                                    className="w-full px-1.5 sm:px-3 py-1.5 rounded-full bg-white/95 hover:bg-[#e8dcc6]/50 border border-[#722f37]/45 hover:border-[#722f37] text-[#722f37] text-[11px] sm:text-xs font-semibold whitespace-nowrap inline-flex items-center justify-center gap-1 h-9 sm:h-10 transition shadow-sm"
                                   >
-                                    Customize
+                                    <FiSliders className="w-3 h-3 sm:w-3.5 sm:h-3.5 shrink-0" />
+                                    <span>Customize</span>
                                   </button>
 
                                   {qty > 0 ? (
-                                    <div className="w-full inline-flex items-center justify-between rounded-xl bg-[#722f37] text-[#FFF4DF] shadow-wine overflow-hidden h-9">
+                                    <div className="w-full inline-flex items-center justify-between rounded-full bg-[#722f37] text-[#FFF4DF] border border-[#D5A64A]/40 shadow-wine overflow-hidden h-9 sm:h-10">
                                       <button
                                         type="button"
                                         onClick={() => decrementMenuItemFromCard(item._id)}
-                                        className="w-8 h-full flex items-center justify-center hover:bg-[#592128] active:bg-[#592128]"
+                                        className="w-7 sm:w-8 h-full flex items-center justify-center hover:bg-[#592128] active:bg-[#592128]"
                                         aria-label="Decrease quantity"
                                       >
                                         <FiMinus className="w-3.5 h-3.5" />
@@ -1210,7 +1245,7 @@ export default function CustomerOrderPage() {
                                       <button
                                         type="button"
                                         onClick={() => addDefaultItem(item)}
-                                        className="w-8 h-full flex items-center justify-center hover:bg-[#592128] active:bg-[#592128]"
+                                        className="w-7 sm:w-8 h-full flex items-center justify-center hover:bg-[#592128] active:bg-[#592128]"
                                         aria-label="Increase quantity"
                                       >
                                         <FiPlus className="w-3.5 h-3.5" />
@@ -1220,7 +1255,7 @@ export default function CustomerOrderPage() {
                                     <button
                                       type="button"
                                       onClick={() => addDefaultItem(item)}
-                                      className="w-full px-2 py-1.5 rounded-xl bg-[#722f37] hover:bg-[#592128] active:scale-95 text-[#FFF4DF] text-xs font-semibold inline-flex items-center justify-center gap-1 whitespace-nowrap transition shadow-wine h-9"
+                                      className="w-full px-2 sm:px-3 py-1.5 rounded-full bg-[#722f37] hover:bg-[#592128] active:scale-95 text-[#FFF4DF] border border-[#D5A64A]/40 text-[11px] sm:text-xs font-semibold inline-flex items-center justify-center gap-1 whitespace-nowrap transition shadow-wine h-9 sm:h-10"
                                     >
                                       <FiPlus className="w-3.5 h-3.5 shrink-0" />
                                       <span>Add</span>
