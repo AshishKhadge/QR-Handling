@@ -1219,18 +1219,18 @@ export default function CustomerOrderPage() {
                                   </span>
                                 </div>
                               ) : (
-                                <div className="grid grid-cols-2 gap-1.5 sm:gap-2">
+                                <div className="flex items-center justify-end gap-1.5 sm:gap-2">
                                   <button
                                     type="button"
                                     onClick={() => openCustomizeModal(item)}
-                                    className="w-full px-1.5 sm:px-3 py-1.5 rounded-full bg-white/95 hover:bg-[#e8dcc6]/50 border border-[#722f37]/45 hover:border-[#722f37] text-[#722f37] text-[11px] sm:text-xs font-semibold whitespace-nowrap inline-flex items-center justify-center gap-1 h-9 sm:h-10 transition shadow-sm"
+                                    className="px-2.5 sm:px-3.5 py-1.5 rounded-full bg-white/95 hover:bg-[#e8dcc6]/50 border border-[#722f37]/45 hover:border-[#722f37] text-[#722f37] text-[11px] sm:text-xs font-semibold whitespace-nowrap inline-flex items-center justify-center gap-1 sm:gap-1.5 h-9 sm:h-10 transition shadow-sm shrink-0"
                                   >
                                     <FiSliders className="w-3 h-3 sm:w-3.5 sm:h-3.5 shrink-0" />
                                     <span>Customize</span>
                                   </button>
 
                                   {qty > 0 ? (
-                                    <div className="w-full inline-flex items-center justify-between rounded-full bg-[#722f37] text-[#FFF4DF] border border-[#D5A64A]/40 shadow-wine overflow-hidden h-9 sm:h-10">
+                                    <div className="flex-1 sm:flex-none sm:min-w-[96px] inline-flex items-center justify-between rounded-full bg-[#722f37] text-[#FFF4DF] border border-[#D5A64A]/40 shadow-wine overflow-hidden h-9 sm:h-10">
                                       <button
                                         type="button"
                                         onClick={() => decrementMenuItemFromCard(item._id)}
@@ -1255,7 +1255,7 @@ export default function CustomerOrderPage() {
                                     <button
                                       type="button"
                                       onClick={() => addDefaultItem(item)}
-                                      className="w-full px-2 sm:px-3 py-1.5 rounded-full bg-[#722f37] hover:bg-[#592128] active:scale-95 text-[#FFF4DF] border border-[#D5A64A]/40 text-[11px] sm:text-xs font-semibold inline-flex items-center justify-center gap-1 whitespace-nowrap transition shadow-wine h-9 sm:h-10"
+                                      className="flex-1 sm:flex-none sm:min-w-[88px] px-3 sm:px-4 py-1.5 rounded-full bg-[#722f37] hover:bg-[#592128] active:scale-95 text-[#FFF4DF] border border-[#D5A64A]/40 text-[11px] sm:text-xs font-semibold inline-flex items-center justify-center gap-1 whitespace-nowrap transition shadow-wine h-9 sm:h-10"
                                     >
                                       <FiPlus className="w-3.5 h-3.5 shrink-0" />
                                       <span>Add</span>
