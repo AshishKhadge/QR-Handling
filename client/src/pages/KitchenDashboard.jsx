@@ -13,7 +13,7 @@ import {
 } from 'react-icons/fi';
 import DashboardLayout from '../layouts/DashboardLayout';
 import api, { getAuthToken } from '../services/api';
-import { getSocket, isDuplicateSocketEvent } from '../services/socket';
+import { getSocket, isDuplicateSocketEvent, isRealtimeSocketEnabled } from '../services/socket';
 import { useAuth } from '../context/AuthContext';
 import { useToast } from '../context/ToastContext';
 import VegBadge from '../components/common/VegBadge';
@@ -101,7 +101,15 @@ export default function KitchenDashboard() {
   useEffect(() => {
     loadOrders();
     const timer = setInterval(() => setClockTick(Date.now()), 30000);
-    return () => clearInterval(timer);
+    const poll =
+      !isRealtimeSocketEnabled() &&
+      setInterval(() => {
+        if (document.visibilityState === 'visible') loadOrders();
+      }, 5000);
+    return () => {
+      clearInterval(timer);
+      if (poll) clearInterval(poll);
+    };
   }, []);
 
   useEffect(() => {

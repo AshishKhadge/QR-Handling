@@ -14,7 +14,7 @@ import {
 } from 'react-icons/fi';
 import DashboardLayout from '../layouts/DashboardLayout';
 import api, { getAuthToken } from '../services/api';
-import { getSocket, isDuplicateSocketEvent } from '../services/socket';
+import { getSocket, isDuplicateSocketEvent, isRealtimeSocketEnabled } from '../services/socket';
 import { useAuth } from '../context/AuthContext';
 import { useToast } from '../context/ToastContext';
 import StatusBadge from '../components/common/StatusBadge';
@@ -56,7 +56,15 @@ export default function WaiterDashboard() {
     loadData();
     // 1-second local UI ticker to display remaining seconds from server's persistent escalationDeadline
     const timer = setInterval(() => setNowTick(Date.now()), 1000);
-    return () => clearInterval(timer);
+    const poll =
+      !isRealtimeSocketEnabled() &&
+      setInterval(() => {
+        if (document.visibilityState === 'visible') loadData();
+      }, 5000);
+    return () => {
+      clearInterval(timer);
+      if (poll) clearInterval(poll);
+    };
   }, []);
 
   useEffect(() => {

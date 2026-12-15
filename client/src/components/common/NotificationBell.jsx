@@ -2,6 +2,7 @@ import React, { useEffect, useState } from 'react';
 import { FiBell, FiCheck, FiVolume2, FiVolumeX } from 'react-icons/fi';
 import { AnimatePresence, motion } from 'framer-motion';
 import api from '../../services/api';
+import { isRealtimeSocketEnabled } from '../../services/socket';
 import { formatTimeAgo } from '../../utils/format';
 
 export default function NotificationBell({ refreshTrigger = 0 }) {
@@ -24,6 +25,14 @@ export default function NotificationBell({ refreshTrigger = 0 }) {
 
   useEffect(() => {
     loadNotifications();
+    const poll =
+      !isRealtimeSocketEnabled() &&
+      setInterval(() => {
+        if (document.visibilityState === 'visible') loadNotifications();
+      }, 8000);
+    return () => {
+      if (poll) clearInterval(poll);
+    };
   }, [refreshTrigger]);
 
   const toggleSound = () => {

@@ -84,6 +84,23 @@ export const clearRequestEscalationTimer = (requestId) => {
   }
 };
 
+export const sweepOverdueRequests = async (restaurantId = null) => {
+  try {
+    const query = {
+      status: 'pending',
+      escalationDeadline: { $lte: new Date() },
+    };
+    if (restaurantId) query.restaurantId = restaurantId;
+
+    const overdue = await ServiceRequest.find(query).select('_id');
+    for (const item of overdue) {
+      await escalateServiceRequest(item._id);
+    }
+  } catch (err) {
+    console.error('Escalation sweep error:', err.message);
+  }
+};
+
 export const initEscalationEngine = async () => {
   // Recover any pending service requests from DB on server boot
   const pendingRequests = await ServiceRequest.find({ status: 'pending' });
@@ -93,20 +110,7 @@ export const initEscalationEngine = async () => {
 
   // Persistent sweep every 5 seconds to guarantee SLA enforcement across restarts/drift
   if (sweepInterval) clearInterval(sweepInterval);
-  sweepInterval = setInterval(async () => {
-    try {
-      const overdue = await ServiceRequest.find({
-        status: 'pending',
-        escalationDeadline: { $lte: new Date() },
-      }).select('_id');
-
-      for (const item of overdue) {
-        await escalateServiceRequest(item._id);
-      }
-    } catch (err) {
-      console.error('Escalation sweep error:', err.message);
-    }
-  }, 5000);
+  sweepInterval = setInterval(() => sweepOverdueRequests(), 5000);
 
   if (sweepInterval.unref) sweepInterval.unref();
 };

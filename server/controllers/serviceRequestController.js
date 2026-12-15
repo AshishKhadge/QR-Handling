@@ -4,13 +4,14 @@ import Table from '../models/Table.js';
 import StaffAssignment from '../models/StaffAssignment.js';
 import Order from '../models/Order.js';
 import { ApiError, asyncHandler } from '../middleware/errorHandler.js';
-import { clearRequestEscalationTimer } from '../services/escalationService.js';
+import { clearRequestEscalationTimer, sweepOverdueRequests } from '../services/escalationService.js';
 import { dispatchNotification } from '../services/notificationService.js';
 import { emitToRoom } from '../sockets/index.js';
 
 export const getWaiterDashboardData = asyncHandler(async (req, res) => {
   const restaurantId = req.tenantId;
   const userId = req.user._id;
+  await sweepOverdueRequests(restaurantId);
 
   const [assignment, requests, activeOrders, allTables] = await Promise.all([
     StaffAssignment.findOne({ restaurantId, waiterId: userId, isActive: true }).populate('tableIds'),
@@ -43,6 +44,7 @@ export const getWaiterDashboardData = asyncHandler(async (req, res) => {
 
 export const getReceptionistDashboardData = asyncHandler(async (req, res) => {
   const restaurantId = req.tenantId;
+  await sweepOverdueRequests(restaurantId);
 
   const [tables, requests, waiters, activeOrders, recentBills] = await Promise.all([
     Table.find({ restaurantId, isActive: true })

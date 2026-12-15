@@ -27,7 +27,7 @@ import {
   FiX,
 } from 'react-icons/fi';
 import api from '../services/api';
-import { getSocket } from '../services/socket';
+import { getSocket, isRealtimeSocketEnabled } from '../services/socket';
 import { useToast } from '../context/ToastContext';
 import VegBadge from '../components/common/VegBadge';
 import StatusBadge from '../components/common/StatusBadge';
@@ -167,6 +167,33 @@ export default function CustomerOrderPage() {
   useEffect(() => {
     loadContextAndSession();
   }, [restaurantSlug, tableId]);
+
+  // Automatic polling fallback when deployed on serverless (no persistent WebSockets)
+  useEffect(() => {
+    if (isRealtimeSocketEnabled() || !restaurant?._id || !table?._id) return;
+    const poll = setInterval(async () => {
+      if (document.visibilityState !== 'visible') return;
+      try {
+        const sessRes = await api.get(
+          `/public/restaurant/${restaurantSlug}/table/${tableId}/session`,
+          { params: { sessionId } }
+        );
+        setSessionOrders(sessRes.data.orders || []);
+        setServiceRequests(sessRes.data.serviceRequests || []);
+        const invMap = {};
+        for (const inv of sessRes.data.invoices || []) {
+          if (inv?.orderId) invMap[String(inv.orderId)] = inv;
+        }
+        setInvoicesByOrderId(invMap);
+        if (sessRes.data.invoices?.[0]) {
+          setLatestInvoice(sessRes.data.invoices[0]);
+        }
+      } catch {
+        // silent background sync
+      }
+    }, 5000);
+    return () => clearInterval(poll);
+  }, [restaurantSlug, tableId, sessionId, restaurant?._id, table?._id]);
 
   // Real-time Socket.IO table room sync
   useEffect(() => {

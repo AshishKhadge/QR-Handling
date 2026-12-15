@@ -13,7 +13,7 @@ import {
 } from 'react-icons/fi';
 import DashboardLayout from '../layouts/DashboardLayout';
 import api, { getAuthToken } from '../services/api';
-import { getSocket, isDuplicateSocketEvent } from '../services/socket';
+import { getSocket, isDuplicateSocketEvent, isRealtimeSocketEnabled } from '../services/socket';
 import { useAuth } from '../context/AuthContext';
 import { useToast } from '../context/ToastContext';
 import StatusBadge from '../components/common/StatusBadge';
@@ -62,7 +62,16 @@ export default function ReceptionistDashboard() {
 
   useEffect(() => {
     loadData();
-  }, []);
+    const poll =
+      !isRealtimeSocketEnabled() &&
+      !deskLocked &&
+      setInterval(() => {
+        if (document.visibilityState === 'visible') loadData();
+      }, 5000);
+    return () => {
+      if (poll) clearInterval(poll);
+    };
+  }, [deskLocked]);
 
   useEffect(() => {
     if (!user?.restaurantId) return;
