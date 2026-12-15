@@ -20,8 +20,11 @@ export const clearAuthToken = () => {
   localStorage.removeItem(TOKEN_KEY);
 };
 
+const ENV_API_BASE = (import.meta.env.VITE_API_URL || '').trim().replace(/\/$/, '');
+const API_BASE_URL = ENV_API_BASE ? `${ENV_API_BASE}/api` : '/api';
+
 const api = axios.create({
-  baseURL: '/api',
+  baseURL: API_BASE_URL,
   timeout: 20000,
 });
 

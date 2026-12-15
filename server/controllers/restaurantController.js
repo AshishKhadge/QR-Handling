@@ -22,6 +22,7 @@ import {
   buildPrintableCardPDF,
   createOrRegenerateTableQR,
   generateQrBuffer,
+  generateQrDataUrl,
   streamAllQrZip,
 } from '../services/qrService.js';
 import { emitToRoom } from '../sockets/index.js';
@@ -442,18 +443,25 @@ export const getTablesAndQRs = asyncHandler(async (req, res) => {
   ]);
 
   const qrMap = new Map(qrs.map((q) => [String(q.tableId), q]));
-  const enriched = tables.map((t) => {
-    const qr = qrMap.get(String(t._id)) || null;
-    return {
-      ...t.toObject(),
-      qrCode: qr
-        ? {
-            ...qr.toObject(),
-            fullUrl: buildFullQrUrl(qr.targetPath),
-          }
-        : null,
-    };
-  });
+  const enriched = await Promise.all(
+    tables.map(async (t) => {
+      const qr = qrMap.get(String(t._id)) || null;
+      if (!qr) {
+        return { ...t.toObject(), qrCode: null };
+      }
+      const fullUrl = buildFullQrUrl(qr.targetPath, req);
+      // Dynamically ensure the displayed QR image matches the live public domain (not a stale localhost URL)
+      const qrDataUrl = await generateQrDataUrl(fullUrl);
+      return {
+        ...t.toObject(),
+        qrCode: {
+          ...qr.toObject(),
+          qrDataUrl,
+          fullUrl,
+        },
+      };
+    })
+  );
 
   res.json({ success: true, tables: enriched });
 });
@@ -483,14 +491,14 @@ export const createTable = asyncHandler(async (req, res) => {
     floorZone,
   });
 
-  const qrDoc = await createOrRegenerateTableQR({ restaurant, table });
+  const qrDoc = await createOrRegenerateTableQR({ restaurant, table, req });
   emitToRoom(`restaurant:${req.tenantId}:receptionist`, 'table:updated', { table });
 
   res.status(201).json({
     success: true,
     table: {
       ...table.toObject(),
-      qrCode: { ...qrDoc.toObject(), fullUrl: buildFullQrUrl(qrDoc.targetPath) },
+      qrCode: { ...qrDoc.toObject(), fullUrl: buildFullQrUrl(qrDoc.targetPath, req) },
     },
   });
 });
@@ -520,10 +528,10 @@ export const regenerateTableQR = asyncHandler(async (req, res) => {
   ]);
   if (!table) throw new ApiError(404, 'Table not found');
 
-  const qrDoc = await createOrRegenerateTableQR({ restaurant, table, regenerate: true });
+  const qrDoc = await createOrRegenerateTableQR({ restaurant, table, regenerate: true, req });
   res.json({
     success: true,
-    qrCode: { ...qrDoc.toObject(), fullUrl: buildFullQrUrl(qrDoc.targetPath) },
+    qrCode: { ...qrDoc.toObject(), fullUrl: buildFullQrUrl(qrDoc.targetPath, req) },
   });
 });
 
@@ -537,7 +545,7 @@ export const downloadSingleQR = asyncHandler(async (req, res) => {
   ]);
   if (!table) throw new ApiError(404, 'Table not found');
 
-  const qrDoc = await createOrRegenerateTableQR({ restaurant, table, regenerate: false });
+  const qrDoc = await createOrRegenerateTableQR({ restaurant, table, regenerate: false, req });
 
   if (format === 'pdf') {
     const subAccess = req.subscriptionAccess || (await evaluateSubscriptionAccess(req.tenantId));
@@ -548,7 +556,7 @@ export const downloadSingleQR = asyncHandler(async (req, res) => {
         { code: 'PLAN_UPGRADE_REQUIRED', feature: 'pdfAndZipQr' }
       );
     }
-    const pdfBuffer = await buildPrintableCardPDF({ restaurant, table, qrDoc });
+    const pdfBuffer = await buildPrintableCardPDF({ restaurant, table, qrDoc, req });
     res.setHeader('Content-Type', 'application/pdf');
     res.setHeader(
       'Content-Disposition',
@@ -557,7 +565,7 @@ export const downloadSingleQR = asyncHandler(async (req, res) => {
     return res.send(pdfBuffer);
   }
 
-  const pngBuffer = await generateQrBuffer(buildFullQrUrl(qrDoc.targetPath));
+  const pngBuffer = await generateQrBuffer(buildFullQrUrl(qrDoc.targetPath, req));
   res.setHeader('Content-Type', 'image/png');
   res.setHeader(
     'Content-Disposition',
@@ -582,11 +590,11 @@ export const downloadAllQRZip = asyncHandler(async (req, res) => {
 
   const tablesWithQr = [];
   for (const table of tables) {
-    const qrDoc = await createOrRegenerateTableQR({ restaurant, table, regenerate: false });
+    const qrDoc = await createOrRegenerateTableQR({ restaurant, table, regenerate: false, req });
     tablesWithQr.push({ table, qrDoc });
   }
 
-  await streamAllQrZip({ restaurant, tablesWithQr, res });
+  await streamAllQrZip({ restaurant, tablesWithQr, res, req });
 });
 
 // 5. Menu, Categories & Add-ons CRUD

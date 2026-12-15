@@ -1852,7 +1852,8 @@ export default function OwnerDashboard() {
               className="w-52 h-52 mx-auto rounded-2xl border border-[#b7a89a] p-2 bg-white"
             />
             <p className="text-xs text-[#5c4b43] break-all">
-              {previewQrTable.qrCode?.targetPath}
+              {previewQrTable.qrCode?.fullUrl ||
+                `${window.location.origin}${previewQrTable.qrCode?.targetPath || ''}`}
             </p>
             <a
               href={previewQrTable.qrCode?.targetPath}

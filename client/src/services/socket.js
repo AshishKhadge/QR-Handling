@@ -3,9 +3,11 @@ import { io } from 'socket.io-client';
 let socketInstance = null;
 const processedEvents = new Set();
 
+const SOCKET_URL = (import.meta.env.VITE_SOCKET_URL || import.meta.env.VITE_API_URL || '/').trim();
+
 export const getSocket = (token = null) => {
   if (!socketInstance) {
-    socketInstance = io('/', {
+    socketInstance = io(SOCKET_URL, {
       transports: ['websocket', 'polling'],
       autoConnect: true,
       reconnection: true,

@@ -4,11 +4,38 @@ import archiver from 'archiver';
 import crypto from 'crypto';
 import QRCode from '../models/QRCode.js';
 
+export const resolvePublicBaseUrl = (req = null) => {
+  const configured = (process.env.PUBLIC_APP_URL || process.env.CLIENT_URL || '').trim().replace(/\/$/, '');
+  const isLocalConfigured = !configured || /localhost|127\.0\.0\.1/i.test(configured);
+
+  if (configured && !isLocalConfigured) {
+    return configured;
+  }
+
+  if (req) {
+    const origin = (req.headers?.origin || '').trim().replace(/\/$/, '');
+    if (origin && !/localhost|127\.0\.0\.1/i.test(origin)) {
+      return origin;
+    }
+
+    const forwardedHost = req.headers?.['x-forwarded-host'];
+    const host = (forwardedHost ? String(forwardedHost).split(',')[0].trim() : req.get?.('host')) || '';
+    if (host && !/localhost|127\.0\.0\.1/i.test(host)) {
+      const proto = req.headers?.['x-forwarded-proto']
+        ? String(req.headers['x-forwarded-proto']).split(',')[0].trim()
+        : req.protocol || 'https';
+      return `${proto}://${host}`;
+    }
+  }
+
+  return configured || 'http://localhost:5173';
+};
+
 export const buildTableTargetPath = (restaurantSlug, tableId) =>
   `/restaurant/${restaurantSlug}/table/${tableId}`;
 
-export const buildFullQrUrl = (targetPath) => {
-  const baseUrl = (process.env.CLIENT_URL || 'http://localhost:5173').replace(/\/$/, '');
+export const buildFullQrUrl = (targetPath, req = null) => {
+  const baseUrl = resolvePublicBaseUrl(req);
   return `${baseUrl}${targetPath}`;
 };
 
@@ -36,9 +63,9 @@ export const generateQrBuffer = async (url) => {
   });
 };
 
-export const createOrRegenerateTableQR = async ({ restaurant, table, regenerate = false }) => {
+export const createOrRegenerateTableQR = async ({ restaurant, table, regenerate = false, req = null }) => {
   const targetPath = buildTableTargetPath(restaurant.slug, table._id);
-  const fullUrl = buildFullQrUrl(targetPath);
+  const fullUrl = buildFullQrUrl(targetPath, req);
   const qrDataUrl = await generateQrDataUrl(fullUrl);
   const token = `tf_${restaurant.slug}_t${table.tableNumber}_${crypto.randomBytes(4).toString('hex')}`;
 
@@ -76,8 +103,8 @@ export const createOrRegenerateTableQR = async ({ restaurant, table, regenerate 
   return qrDoc;
 };
 
-export const buildPrintableCardPDF = async ({ restaurant, table, qrDoc }) => {
-  const fullUrl = buildFullQrUrl(qrDoc.targetPath);
+export const buildPrintableCardPDF = async ({ restaurant, table, qrDoc, req = null }) => {
+  const fullUrl = buildFullQrUrl(qrDoc.targetPath, req);
   const qrPng = await generateQrBuffer(fullUrl);
 
   return new Promise((resolve, reject) => {
@@ -133,7 +160,7 @@ export const buildPrintableCardPDF = async ({ restaurant, table, qrDoc }) => {
   });
 };
 
-export const streamAllQrZip = async ({ restaurant, tablesWithQr, res }) => {
+export const streamAllQrZip = async ({ restaurant, tablesWithQr, res, req = null }) => {
   res.setHeader('Content-Type', 'application/zip');
   res.setHeader('Content-Disposition', `attachment; filename="${restaurant.slug}-table-qrs.zip"`);
 
@@ -142,9 +169,9 @@ export const streamAllQrZip = async ({ restaurant, tablesWithQr, res }) => {
 
   for (const { table, qrDoc } of tablesWithQr) {
     if (!qrDoc) continue;
-    const fullUrl = buildFullQrUrl(qrDoc.targetPath);
+    const fullUrl = buildFullQrUrl(qrDoc.targetPath, req);
     const pngBuffer = await generateQrBuffer(fullUrl);
-    const pdfBuffer = await buildPrintableCardPDF({ restaurant, table, qrDoc });
+    const pdfBuffer = await buildPrintableCardPDF({ restaurant, table, qrDoc, req });
     archive.append(pngBuffer, { name: `png/table-${table.tableNumber}-qr.png` });
     archive.append(pdfBuffer, { name: `printable-cards/table-${table.tableNumber}-card.pdf` });
   }

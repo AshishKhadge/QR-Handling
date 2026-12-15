@@ -1,4 +1,5 @@
 import http from 'http';
+import fs from 'fs';
 import path from 'path';
 import { fileURLToPath } from 'url';
 import express from 'express';
@@ -29,6 +30,12 @@ const __dirname = path.dirname(__filename);
 
 const app = express();
 const server = http.createServer(app);
+app.set('trust proxy', 1);
+
+const allowedOrigins = (process.env.CLIENT_URL || '')
+  .split(',')
+  .map((s) => s.trim())
+  .filter(Boolean);
 
 // Security & Middleware
 app.use(
@@ -38,7 +45,7 @@ app.use(
 );
 app.use(
   cors({
-    origin: process.env.CLIENT_URL || '*',
+    origin: allowedOrigins.length > 0 ? allowedOrigins : '*',
     credentials: true,
   })
 );
@@ -66,8 +73,26 @@ app.use('/api/public', publicRoutes);
 app.use('/api/orders', orderRoutes);
 app.use('/api/service-requests', serviceRequestRoutes);
 app.use('/api/restaurant', restaurantRoutes);
+// Public QR Redirect fallback (handles /qr/:token scanned URLs directly)
 app.use('/api/super-admin', superAdminRoutes);
 app.use('/api/notifications', notificationRoutes);
+
+// Serve built React SPA in production / unified single-host deployments
+const clientDistDir = path.resolve(__dirname, '../client/dist');
+const clientIndexHtml = path.join(clientDistDir, 'index.html');
+if (fs.existsSync(clientIndexHtml)) {
+  app.use(express.static(clientDistDir));
+  app.get('*', (req, res, next) => {
+    if (
+      req.path.startsWith('/api') ||
+      req.path.startsWith('/uploads') ||
+      req.path.startsWith('/socket.io')
+    ) {
+      return next();
+    }
+    return res.sendFile(clientIndexHtml);
+  });
+}
 
 app.use(notFound);
 app.use(errorHandler);

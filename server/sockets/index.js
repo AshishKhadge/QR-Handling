@@ -4,9 +4,14 @@ import jwt from 'jsonwebtoken';
 let ioInstance = null;
 
 export const initSocket = (httpServer) => {
+  const allowedOrigins = (process.env.CLIENT_URL || '')
+    .split(',')
+    .map((s) => s.trim())
+    .filter(Boolean);
+
   ioInstance = new Server(httpServer, {
     cors: {
-      origin: process.env.CLIENT_URL || '*',
+      origin: allowedOrigins.length > 0 ? allowedOrigins : '*',
       methods: ['GET', 'POST', 'PUT', 'PATCH', 'DELETE'],
       credentials: true,
     },
