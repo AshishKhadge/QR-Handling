@@ -374,6 +374,18 @@ export const uploadMedia = asyncHandler(async (req, res) => {
   }
   const folder = req.body.folder || `tableflow/${req.tenantId}`;
   const uploaded = await uploadImageBuffer(req.file, folder);
+
+  if (uploaded?.provider === 'local' && uploaded.url?.startsWith('/')) {
+    const forwardedHost = req.headers?.['x-forwarded-host'];
+    const host = (forwardedHost ? String(forwardedHost).split(',')[0].trim() : req.get?.('host')) || '';
+    if (host && !/localhost|127\.0\.0\.1/i.test(host)) {
+      const proto = req.headers?.['x-forwarded-proto']
+        ? String(req.headers['x-forwarded-proto']).split(',')[0].trim()
+        : req.protocol || 'https';
+      uploaded.url = `${proto}://${host}${uploaded.url}`;
+    }
+  }
+
   res.json({ success: true, ...uploaded });
 });
 

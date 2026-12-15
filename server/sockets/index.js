@@ -1,20 +1,12 @@
 import { Server } from 'socket.io';
 import jwt from 'jsonwebtoken';
+import { buildCorsOptions } from '../config/corsOptions.js';
 
 let ioInstance = null;
 
 export const initSocket = (httpServer) => {
-  const allowedOrigins = (process.env.CLIENT_URL || '')
-    .split(',')
-    .map((s) => s.trim())
-    .filter(Boolean);
-
   ioInstance = new Server(httpServer, {
-    cors: {
-      origin: allowedOrigins.length > 0 ? allowedOrigins : '*',
-      methods: ['GET', 'POST', 'PUT', 'PATCH', 'DELETE'],
-      credentials: true,
-    },
+    cors: buildCorsOptions(),
     pingInterval: 20000,
     pingTimeout: 25000,
   });

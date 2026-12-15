@@ -4,6 +4,9 @@
   "description": "TABLEFLOW Backend API & Socket.IO Server",
   "main": "server.js",
   "type": "module",
+  "engines": {
+    "node": ">=18.0.0"
+  },
   "scripts": {
     "start": "node server.js",
     "dev": "nodemon server.js",
@@ -19,7 +22,6 @@
     "express-rate-limit": "^7.5.0",
     "helmet": "^8.0.0",
     "jsonwebtoken": "^9.0.2",
-    "mongodb-memory-server": "^10.1.4",
     "mongoose": "^8.9.5",
     "morgan": "^1.10.0",
     "multer": "^1.4.5-lts.1",
@@ -28,6 +30,9 @@
     "razorpay": "^2.9.6",
     "socket.io": "^4.8.1",
     "uuid": "^11.1.0"
+  },
+  "optionalDependencies": {
+    "mongodb-memory-server": "^10.1.4"
   },
   "devDependencies": {
     "nodemon": "^3.1.9"

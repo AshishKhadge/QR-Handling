@@ -1,0 +1,37 @@
+services:
+  - type: web
+    name: tableflow-saas
+    env: node
+    plan: starter
+    buildCommand: npm run install:all && npm run build
+    startCommand: npm start
+    healthCheckPath: /api/health
+    envVars:
+      - key: NODE_ENV
+        value: production
+      - key: FALLBACK_MEMORY_DB
+        value: "false"
+      - key: JWT_EXPIRES_IN
+        value: never
+      - key: SERVICE_REQUEST_SLA_SECONDS
+        value: "60"
+      - key: RAZORPAY_SIMULATION_MODE
+        value: "true"
+      - key: MONGODB_URI
+        sync: false
+      - key: JWT_SECRET
+        generateValue: true
+      - key: CLIENT_URL
+        sync: false
+      - key: PUBLIC_APP_URL
+        sync: false
+      - key: CLOUDINARY_CLOUD_NAME
+        sync: false
+      - key: CLOUDINARY_API_KEY
+        sync: false
+      - key: CLOUDINARY_API_SECRET
+        sync: false
+      - key: RAZORPAY_KEY_ID
+        sync: false
+      - key: RAZORPAY_KEY_SECRET
+        sync: false

@@ -3,6 +3,9 @@
   "version": "1.0.0",
   "description": "TABLEFLOW - Multi-Tenant Restaurant QR Ordering & Management SaaS Platform",
   "private": true,
+  "engines": {
+    "node": ">=18.0.0"
+  },
   "scripts": {
     "install:all": "npm --prefix server install && npm --prefix client install",
     "dev": "concurrently -n SERVER,CLIENT -c magenta,yellow \"npm --prefix server run dev\" \"npm --prefix client run dev\"",

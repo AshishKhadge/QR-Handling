@@ -5,11 +5,15 @@ import crypto from 'crypto';
 import QRCode from '../models/QRCode.js';
 
 export const resolvePublicBaseUrl = (req = null) => {
-  const configured = (process.env.PUBLIC_APP_URL || process.env.CLIENT_URL || '').trim().replace(/\/$/, '');
-  const isLocalConfigured = !configured || /localhost|127\.0\.0\.1/i.test(configured);
+  const rawConfigured = (process.env.PUBLIC_APP_URL || process.env.CLIENT_URL || '').trim();
+  const firstConfigured = rawConfigured
+    .split(',')
+    .map((s) => s.trim().replace(/\/$/, ''))
+    .find(Boolean) || '';
+  const isLocalConfigured = !firstConfigured || /localhost|127\.0\.0\.1/i.test(firstConfigured);
 
-  if (configured && !isLocalConfigured) {
-    return configured;
+  if (firstConfigured && !isLocalConfigured) {
+    return firstConfigured;
   }
 
   if (req) {
@@ -28,7 +32,7 @@ export const resolvePublicBaseUrl = (req = null) => {
     }
   }
 
-  return configured || 'http://localhost:5173';
+  return firstConfigured || 'http://localhost:5173';
 };
 
 export const buildTableTargetPath = (restaurantSlug, tableId) =>

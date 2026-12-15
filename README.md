@@ -73,3 +73,25 @@ npm run dev
 2. **Server-Side 60s Service Request Escalation (`server/services/escalationService.js`)**: Uses persistent MongoDB `escalationDeadline` timestamps, exact `setTimeout` timers recovered on server boot, and a 5-second sweep loop to atomically transition unaccepted requests to `escalated` and notify the Receptionist via Socket.IO.
 3. **Dynamic QR Code Engine (`server/services/qrService.js`)**: Generates per-table QR tokens, inline PNGs, printable A5 branded PDF table cards (`pdfkit`), and bulk ZIP archives (`archiver`).
 4. **Razorpay & Cloudinary Ready with Zero-Friction Local Modes**: Works out-of-the-box with built-in Razorpay Test Mode HMAC verification and local `/uploads` media storage, and upgrades seamlessly when live `RAZORPAY_*` or `CLOUDINARY_*` keys are supplied in `server/.env`.
+
+---
+
+## Global Production Deployment
+
+### Option A — Single-Service Hosting (Render / Railway / VPS)
+1. **Build Command**: `npm run install:all && npm run build`
+2. **Start Command**: `npm start` (Express serves the built `client/dist` SPA, `/api/*`, `/uploads/*`, and Socket.IO from one public domain, included in `render.yaml`).
+3. **Environment Variables**:
+   - `NODE_ENV=production`
+   - `MONGODB_URI` (MongoDB Atlas `mongodb+srv://...` with Network Access `0.0.0.0/0` allowed on Atlas)
+   - `FALLBACK_MEMORY_DB=false`
+   - `JWT_SECRET` (strong random secret)
+   - `JWT_EXPIRES_IN=never` (keeps staff/owners logged in until explicit logout)
+   - `CLIENT_URL` & `PUBLIC_APP_URL` (your public `https://...` URL, e.g. `https://tableflow.onrender.com`)
+   - Optional live keys: `CLOUDINARY_CLOUD_NAME`, `CLOUDINARY_API_KEY`, `CLOUDINARY_API_SECRET`, `RAZORPAY_KEY_ID`, `RAZORPAY_KEY_SECRET`, `RAZORPAY_SIMULATION_MODE=false`
+
+### Option B — Split Frontend (Vercel) + Backend (Render / Railway)
+1. Deploy `client/` to Vercel (`client/vercel.json` handles SPA rewrites) with:
+   - `VITE_API_URL=https://your-api.onrender.com`
+   - `VITE_SOCKET_URL=https://your-api.onrender.com`
+2. Deploy `server/` to Render/Railway with `CLIENT_URL=https://your-frontend.vercel.app` and `PUBLIC_APP_URL=https://your-frontend.vercel.app`.

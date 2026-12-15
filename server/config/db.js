@@ -1,5 +1,4 @@
 import mongoose from 'mongoose';
-import { MongoMemoryServer } from 'mongodb-memory-server';
 
 let memoryServer = null;
 let isUsingMemoryDb = false;
@@ -21,6 +20,7 @@ export const connectDB = async () => {
       throw err;
     }
     console.warn(`Local MongoDB unavailable (${err.message}). Starting isolated MongoMemoryServer...`);
+    const { MongoMemoryServer } = await import('mongodb-memory-server');
     memoryServer = await MongoMemoryServer.create({
       instance: {
         dbName: 'tableflow',

@@ -7,8 +7,10 @@ import cors from 'cors';
 import helmet from 'helmet';
 import morgan from 'morgan';
 import dotenv from 'dotenv';
+import mongoose from 'mongoose';
 
 import { connectDB } from './config/db.js';
+import { buildCorsOptions } from './config/corsOptions.js';
 import { uploadsDir } from './config/cloudinary.js';
 import { initSocket } from './sockets/index.js';
 import { initEscalationEngine } from './services/escalationService.js';
@@ -32,23 +34,14 @@ const app = express();
 const server = http.createServer(app);
 app.set('trust proxy', 1);
 
-const allowedOrigins = (process.env.CLIENT_URL || '')
-  .split(',')
-  .map((s) => s.trim())
-  .filter(Boolean);
-
 // Security & Middleware
 app.use(
   helmet({
     crossOriginResourcePolicy: { policy: 'cross-origin' },
+    contentSecurityPolicy: false,
   })
 );
-app.use(
-  cors({
-    origin: allowedOrigins.length > 0 ? allowedOrigins : '*',
-    credentials: true,
-  })
-);
+app.use(cors(buildCorsOptions()));
 app.use(express.json({ limit: '10mb' }));
 app.use(express.urlencoded({ extended: true }));
 if (process.env.NODE_ENV !== 'test') {
@@ -63,6 +56,8 @@ app.get('/api/health', (req, res) => {
   res.json({
     success: true,
     service: 'TABLEFLOW API',
+    environment: process.env.NODE_ENV || 'development',
+    database: mongoose.connection.readyState === 1 ? 'connected' : 'disconnected',
     timestamp: new Date().toISOString(),
   });
 });
@@ -105,8 +100,8 @@ const startServer = async () => {
   await runFullSeed({ force: false });
   await initEscalationEngine();
 
-  server.listen(PORT, () => {
-    console.log(`TABLEFLOW server running on http://localhost:${PORT}`);
+  server.listen(PORT, '0.0.0.0', () => {
+    console.log(`TABLEFLOW server running on port ${PORT}`);
   });
 };
 
