@@ -1,0 +1,622 @@
+import React, { useEffect, useState } from 'react';
+import {
+  FiAlertTriangle,
+  FiBell,
+  FiCheckCircle,
+  FiClipboard,
+  FiCreditCard,
+  FiGrid,
+  FiLock,
+  FiRefreshCw,
+  FiUserCheck,
+  FiUsers,
+} from 'react-icons/fi';
+import DashboardLayout from '../layouts/DashboardLayout';
+import api, { getAuthToken } from '../services/api';
+import { getSocket, isDuplicateSocketEvent } from '../services/socket';
+import { useAuth } from '../context/AuthContext';
+import { useToast } from '../context/ToastContext';
+import StatusBadge from '../components/common/StatusBadge';
+import { DashboardSkeleton } from '../components/common/Skeleton';
+import { playNotificationChime } from '../utils/sound';
+import { formatINR, formatTimeAgo } from '../utils/format';
+
+export default function ReceptionistDashboard() {
+  const { user, entitlements, subscription } = useAuth();
+  const { addToast } = useToast();
+  const deskLocked = user?.role !== 'super_admin' && entitlements && entitlements.receptionistDesk === false;
+
+  const [loading, setLoading] = useState(true);
+  const [tables, setTables] = useState([]);
+  const [requests, setRequests] = useState([]);
+  const [waiters, setWaiters] = useState([]);
+  const [activeOrders, setActiveOrders] = useState([]);
+  const [recentBills, setRecentBills] = useState([]);
+  const [billFilter, setBillFilter] = useState('all'); // 'all' | 'pending' | 'paid'
+  const [activeSection, setActiveSection] = useState('escalated');
+  const [selectedWaiterByReq, setSelectedWaiterByReq] = useState({});
+  const [notifTick, setNotifTick] = useState(0);
+
+  const loadData = async () => {
+    if (deskLocked) {
+      setLoading(false);
+      return;
+    }
+    try {
+      const { data } = await api.get('/service-requests/receptionist');
+      setTables(data.tables || []);
+      setRequests(data.requests || []);
+      setWaiters(data.waiters || []);
+      setActiveOrders(data.activeOrders || []);
+      setRecentBills(data.recentBills || []);
+    } catch (err) {
+      addToast({
+        title: 'Failed to load receptionist console',
+        message: err.response?.data?.message,
+        type: 'error',
+      });
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  useEffect(() => {
+    loadData();
+  }, []);
+
+  useEffect(() => {
+    if (!user?.restaurantId) return;
+    const socket = getSocket(getAuthToken());
+    const join = () =>
+      socket.emit('join:staff', {
+        restaurantId: user.restaurantId,
+        role: 'receptionist',
+        userId: user._id,
+      });
+    join();
+    socket.on('connect', join);
+
+    const onEscalated = (payload) => {
+      if (isDuplicateSocketEvent(payload?.eventId)) return;
+      if (payload?.request) {
+        setRequests((prev) => {
+          const exists = prev.some((r) => r._id === payload.request._id);
+          return exists
+            ? prev.map((r) => (r._id === payload.request._id ? payload.request : r))
+            : [payload.request, ...prev];
+        });
+      }
+      setNotifTick((t) => t + 1);
+      playNotificationChime('urgent');
+      addToast({
+        title: `ESCALATED: Table ${payload.tableNumber}`,
+        message: payload.message || 'Assign another available waiter.',
+        type: 'error',
+        duration: 8000,
+      });
+    };
+
+    const onReqUpdate = (payload) => {
+      if (!payload?.request) return;
+      setRequests((prev) => {
+        const exists = prev.some((r) => r._id === payload.request._id);
+        return exists
+          ? prev.map((r) => (r._id === payload.request._id ? payload.request : r))
+          : [payload.request, ...prev];
+      });
+    };
+
+    const onTableUpdate = (payload) => {
+      if (!payload?.table) return;
+      setTables((prev) =>
+        prev.map((t) => (t._id === payload.table._id ? { ...t, ...payload.table } : t))
+      );
+    };
+
+    const onOrderUpdate = () => loadData();
+
+    const onPaymentSuccess = (payload) => {
+      if (payload?.order) {
+        setRecentBills((prev) => {
+          const exists = prev.some((b) => b._id === payload.order._id);
+          return exists
+            ? prev.map((b) => (b._id === payload.order._id ? payload.order : b))
+            : [payload.order, ...prev];
+        });
+        setActiveOrders((prev) =>
+          prev.map((o) => (o._id === payload.order._id ? payload.order : o))
+        );
+        setTables((prev) =>
+          prev.map((t) =>
+            t.activeOrderId && String(t.activeOrderId._id) === String(payload.order._id)
+              ? {
+                  ...t,
+                  activeOrderId: {
+                    ...t.activeOrderId,
+                    paymentStatus: payload.order.paymentStatus,
+                    paymentMethod: payload.order.paymentMethod,
+                  },
+                }
+              : t
+          )
+        );
+        setNotifTick((t) => t + 1);
+        playNotificationChime('default');
+        addToast({
+          title: `Bill Paid • Table ${payload.order.tableNumber}`,
+          message: `${payload.order.orderNumber} (${formatINR(payload.order.totalAmountINR)}) via ${String(
+            payload.order.paymentMethod || 'online'
+          ).toUpperCase()}`,
+          type: 'success',
+        });
+      } else {
+        loadData();
+      }
+    };
+
+    socket.on('request:escalated', onEscalated);
+    socket.on('request:new', onReqUpdate);
+    socket.on('request:updated', onReqUpdate);
+    socket.on('table:updated', onTableUpdate);
+    socket.on('order:new', onOrderUpdate);
+    socket.on('order:status', onOrderUpdate);
+    socket.on('payment:success', onPaymentSuccess);
+
+    return () => {
+      socket.off('connect', join);
+      socket.off('request:escalated', onEscalated);
+      socket.off('request:new', onReqUpdate);
+      socket.off('request:updated', onReqUpdate);
+      socket.off('table:updated', onTableUpdate);
+      socket.off('order:new', onOrderUpdate);
+      socket.off('order:status', onOrderUpdate);
+      socket.off('payment:success', onPaymentSuccess);
+    };
+  }, [user?.restaurantId]);
+
+  const handleAssignWaiter = async (requestId) => {
+    const waiterId = selectedWaiterByReq[requestId] || waiters.find((w) => w.isAvailable)?._id;
+    if (!waiterId) {
+      addToast({ title: 'Select an available waiter first', type: 'warning' });
+      return;
+    }
+    try {
+      const { data } = await api.post(`/service-requests/${requestId}/assign`, { waiterId });
+      setRequests((prev) => prev.map((r) => (r._id === requestId ? data.request : r)));
+      addToast({
+        title: `Assigned to ${data.request.assignedWaiterId?.name}`,
+        message: `Table ${data.request.tableNumber} request dispatched.`,
+        type: 'success',
+      });
+    } catch (err) {
+      addToast({ title: 'Assignment failed', message: err.response?.data?.message, type: 'error' });
+    }
+  };
+
+  const updateTableStatus = async (tableId, status) => {
+    try {
+      const { data } = await api.patch(`/restaurant/tables/${tableId}`, { status });
+      setTables((prev) => prev.map((t) => (t._id === tableId ? { ...t, ...data.table } : t)));
+      addToast({ title: `Table ${data.table.tableNumber} marked ${status}`, type: 'success' });
+    } catch (err) {
+      addToast({ title: 'Update failed', message: err.response?.data?.message, type: 'error' });
+    }
+  };
+
+  const escalatedRequests = requests.filter((r) => r.status === 'escalated');
+  const pendingRequests = requests.filter((r) =>
+    ['pending', 'accepted', 'in_progress'].includes(r.status)
+  );
+  const unpaidBillsCount = recentBills.filter((b) => b.paymentStatus !== 'paid').length;
+  const occupiedTablesCount = tables.filter((t) => t.status === 'occupied').length;
+  const availableWaitersCount = waiters.filter((w) => w.isAvailable).length;
+
+  const receptionistNavItems = [
+    { id: 'escalated', label: 'Escalated Requests', icon: FiAlertTriangle, badge: escalatedRequests.length },
+    { id: 'tables', label: 'Live Floor Tables', icon: FiGrid, badge: occupiedTablesCount },
+    { id: 'queue', label: 'Active Service Queue', icon: FiBell, badge: pendingRequests.length },
+    { id: 'orders', label: 'Live Orders', icon: FiClipboard, badge: activeOrders.length },
+    { id: 'bills', label: 'Live Bill & Payment Status', icon: FiCreditCard, badge: unpaidBillsCount },
+    { id: 'waiters', label: 'Waiter Availability', icon: FiUsers, badge: availableWaitersCount },
+  ];
+
+  const showSection = (sec) => activeSection === sec;
+
+  return (
+    <DashboardLayout
+      title="Receptionist Command Desk"
+      subtitle="Table-number floor coordination, escalated request dispatch & live bill tracking"
+      navItems={receptionistNavItems}
+      activeTab={activeSection}
+      onTabChange={setActiveSection}
+      notificationTrigger={notifTick}
+    >
+      <div className="flex justify-end mb-4">
+        <button
+          onClick={loadData}
+          className="px-3.5 py-2 rounded-xl bg-[#fbf8f2] border border-[#b7a89a]/60 text-xs font-semibold text-[#722f37] inline-flex items-center gap-1.5"
+        >
+          <FiRefreshCw className="w-3.5 h-3.5" /> Refresh Floor
+        </button>
+      </div>
+
+      {loading ? (
+        <DashboardSkeleton />
+      ) : deskLocked ? (
+        <div className="bg-[#fbf8f2] border-2 border-[#b7a89a] rounded-3xl p-8 max-w-2xl mx-auto text-center space-y-4">
+          <div className="w-14 h-14 rounded-2xl bg-[#722f37] text-[#e8dcc6] flex items-center justify-center mx-auto">
+            <FiLock className="w-6 h-6" />
+          </div>
+          <h2 className="font-serif text-2xl font-bold text-[#722f37]">
+            Receptionist Desk Locked on {subscription?.planName || 'Starter'} Plan
+          </h2>
+          <p className="text-sm text-[#5c4b43]">
+            The Receptionist Command Desk, automatic 60-second escalation routing, and waiter dispatch require the{' '}
+            <strong>Professional</strong> or <strong>Enterprise</strong> subscription plan.
+          </p>
+          <p className="text-xs text-[#8d7d6f]">
+            Ask your Restaurant Owner to upgrade from the Owner Console → Upgrade / Renew Plan.
+          </p>
+        </div>
+      ) : (
+        <div className="space-y-6">
+          {/* Urgent Escalation Alert Strip when viewing another section */}
+          {escalatedRequests.length > 0 && activeSection !== 'escalated' && (
+            <button
+              onClick={() => setActiveSection('escalated')}
+              className="w-full p-3.5 rounded-2xl bg-red-600 text-white flex items-center justify-between gap-3 shadow-sm hover:bg-red-700 transition text-left"
+            >
+              <div className="flex items-center gap-2.5 text-xs sm:text-sm font-bold">
+                <FiAlertTriangle className="w-4 h-4 shrink-0 animate-bounce" />
+                <span>
+                  {escalatedRequests.length} Escalated Request(s) waiting for waiter dispatch
+                </span>
+              </div>
+              <span className="text-xs font-bold underline shrink-0">View & Assign →</span>
+            </button>
+          )}
+
+          {/* Escalated Requests Banner */}
+          {showSection('escalated') && (escalatedRequests.length > 0 || activeSection === 'escalated') && (
+            <div className={`${escalatedRequests.length > 0 ? 'bg-red-50 border-2 border-red-400' : 'bg-[#fbf8f2] border border-[#b7a89a]/50'} rounded-2xl p-5 space-y-3`}>
+              <div className={`flex items-center gap-2 ${escalatedRequests.length > 0 ? 'text-red-800' : 'text-[#722f37]'}`}>
+                <FiAlertTriangle className={`w-5 h-5 ${escalatedRequests.length > 0 ? 'animate-bounce' : ''}`} />
+                <h2 className="font-serif text-lg font-bold">
+                  Escalated Requests ({escalatedRequests.length})
+                </h2>
+              </div>
+              {escalatedRequests.length === 0 ? (
+                <p className="text-xs text-[#5c4b43]">
+                  No escalated requests right now. Any request unaccepted by a waiter within 60 seconds appears here immediately.
+                </p>
+              ) : (
+
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+                {escalatedRequests.map((reqItem) => (
+                  <div
+                    key={reqItem._id}
+                    className="bg-white border border-red-300 rounded-xl p-4 flex flex-col justify-between gap-3"
+                  >
+                    <div>
+                      <div className="flex items-center justify-between">
+                        <span className="px-2.5 py-0.5 rounded-full bg-[#722f37] text-[#e8dcc6] text-xs font-bold">
+                          Table {reqItem.tableNumber}
+                        </span>
+                        <span className="text-[11px] font-semibold text-red-700">
+                          Escalated {formatTimeAgo(reqItem.escalatedAt || reqItem.createdAt)}
+                        </span>
+                      </div>
+                      <p className="font-bold text-sm mt-2 capitalize text-[#35251E]">
+                        {reqItem.type} Assistance
+                      </p>
+                      <p className="text-xs text-[#5c4b43]">
+                        {reqItem.details || 'Unanswered within 60-second SLA'}
+                      </p>
+                    </div>
+
+                    <div className="flex items-center gap-2">
+                      <select
+                        value={
+                          selectedWaiterByReq[reqItem._id] ||
+                          waiters.find((w) => w.isAvailable)?._id ||
+                          ''
+                        }
+                        onChange={(e) =>
+                          setSelectedWaiterByReq((prev) => ({
+                            ...prev,
+                            [reqItem._id]: e.target.value,
+                          }))
+                        }
+                        className="flex-1 px-3 py-2 rounded-xl bg-[#fbf8f2] border border-[#b7a89a] text-xs"
+                      >
+                        {waiters.map((w) => (
+                          <option key={w._id} value={w._id}>
+                            {w.name} ({w.isAvailable ? 'Available' : 'Busy'})
+                          </option>
+                        ))}
+                      </select>
+                      <button
+                        onClick={() => handleAssignWaiter(reqItem._id)}
+                        className="px-4 py-2 rounded-xl bg-[#722f37] text-[#e8dcc6] text-xs font-semibold whitespace-nowrap"
+                      >
+                        Assign Waiter
+                      </button>
+                    </div>
+                  </div>
+                ))}
+              </div>
+              )}
+            </div>
+          )}
+
+          {/* Floor Occupancy Grid (Strictly Table Numbers — Zero Customer PII) */}
+          {showSection('tables') && (
+          <div className="bg-[#fbf8f2] border border-[#b7a89a]/50 rounded-2xl p-5">
+            <div className="flex flex-wrap items-center justify-between gap-3 mb-4">
+              <div>
+                <h2 className="font-serif text-xl font-bold text-[#722f37]">
+                  Live Floor Table Monitor
+                </h2>
+                <p className="text-xs text-[#5c4b43]">
+                  Occupied: {tables.filter((t) => t.status === 'occupied').length} / {tables.length} tables
+                </p>
+              </div>
+            </div>
+
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3.5">
+              {tables.map((t) => (
+                <div
+                  key={t._id}
+                  className="bg-white border border-[#b7a89a]/50 rounded-2xl p-4 flex flex-col justify-between gap-3"
+                >
+                  <div>
+                    <div className="flex items-center justify-between">
+                      <span className="font-serif text-xl font-bold text-[#722f37]">
+                        Table {t.tableNumber}
+                      </span>
+                      <StatusBadge status={t.status} />
+                    </div>
+                    <p className="text-xs text-[#5c4b43] mt-1">
+                      {t.floorZone} • {t.capacity} Seats
+                    </p>
+                    {t.assignedWaiterId?.name && (
+                      <p className="text-[11px] text-[#35251E] font-medium mt-1">
+                        Waiter: {t.assignedWaiterId.name}
+                      </p>
+                    )}
+                    {t.activeOrderId && (
+                      <div className="mt-2 p-2 rounded-xl bg-[#fbf8f2] border border-[#b7a89a]/35 space-y-1">
+                        <div className="flex items-center justify-between gap-1 text-[11px]">
+                          <span className="font-semibold text-[#722f37] truncate">
+                            {t.activeOrderId.orderNumber}
+                          </span>
+                          <span className="font-bold text-[#35251E]">
+                            {formatINR(t.activeOrderId.totalAmountINR)}
+                          </span>
+                        </div>
+                        <div className="flex items-center justify-between gap-1">
+                          <span className="text-[10px] text-[#5c4b43] uppercase font-medium">
+                            Bill: {t.activeOrderId.paymentMethod && t.activeOrderId.paymentMethod !== 'pending'
+                              ? t.activeOrderId.paymentMethod
+                              : 'Unpaid'}
+                          </span>
+                          <StatusBadge status={t.activeOrderId.paymentStatus || 'pending'} />
+                        </div>
+                      </div>
+                    )}
+                  </div>
+
+                  <select
+                    value={t.status}
+                    onChange={(e) => updateTableStatus(t._id, e.target.value)}
+                    className="w-full px-2.5 py-1.5 rounded-lg bg-[#fbf8f2] border border-[#b7a89a]/60 text-xs font-medium"
+                  >
+                    <option value="available">Available</option>
+                    <option value="occupied">Occupied</option>
+                    <option value="reserved">Reserved</option>
+                    <option value="cleaning">Cleaning</option>
+                  </select>
+                </div>
+              ))}
+            </div>
+          </div>
+          )}
+
+          {(showSection('waiters') || showSection('queue') || showSection('orders')) && (
+          <div className={`grid grid-cols-1 ${activeSection === 'all' ? 'lg:grid-cols-3' : ''} gap-6`}>
+            {/* Waiter Availability */}
+            {showSection('waiters') && (
+            <div className="bg-[#fbf8f2] border border-[#b7a89a]/50 rounded-2xl p-5">
+              <h3 className="font-serif text-lg font-bold text-[#722f37] flex items-center gap-2 mb-4">
+                <FiUsers className="w-5 h-5" />
+                Waiter Availability ({waiters.filter((w) => w.isAvailable).length}/{waiters.length})
+              </h3>
+              <div className="space-y-2.5">
+                {waiters.map((w) => (
+                  <div
+                    key={w._id}
+                    className="p-3 rounded-xl bg-white border border-[#b7a89a]/40 flex items-center justify-between"
+                  >
+                    <div>
+                      <p className="text-sm font-semibold text-[#35251E]">{w.name}</p>
+                      <p className="text-[11px] text-[#5c4b43]">{w.shift} Shift</p>
+                    </div>
+                    <span
+                      className={`px-2.5 py-0.5 rounded-full text-[11px] font-semibold ${
+                        w.isAvailable
+                          ? 'bg-emerald-100 text-emerald-800'
+                          : 'bg-amber-100 text-amber-800'
+                      }`}
+                    >
+                      {w.isAvailable ? 'Available' : 'Busy'}
+                    </span>
+                  </div>
+                ))}
+              </div>
+            </div>
+            )}
+
+            {/* Active Service Requests & Active Orders */}
+            {(showSection('queue') || showSection('orders')) && (
+            <div className={`${activeSection === 'all' ? 'lg:col-span-2' : ''} bg-[#fbf8f2] border border-[#b7a89a]/50 rounded-2xl p-5 space-y-4`}>
+              <h3 className="font-serif text-lg font-bold text-[#722f37] flex items-center gap-2">
+                <FiUserCheck className="w-5 h-5" />
+                {activeSection === 'queue'
+                  ? `Active Service Queue (${pendingRequests.length})`
+                  : activeSection === 'orders'
+                  ? `Live Orders (${activeOrders.length})`
+                  : `Active Service Queue (${pendingRequests.length}) & Live Orders (${activeOrders.length})`}
+              </h3>
+
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+                {showSection('queue') && (activeSection === 'queue' ? pendingRequests : pendingRequests.slice(0, 6)).map((r) => (
+                  <div
+                    key={r._id}
+                    className="p-3.5 rounded-xl bg-white border border-[#b7a89a]/40 flex items-center justify-between gap-2"
+                  >
+                    <div>
+                      <p className="text-sm font-bold text-[#722f37]">
+                        Table {r.tableNumber} • {r.type.toUpperCase()}
+                      </p>
+                      <p className="text-xs text-[#5c4b43]">
+                        {r.assignedWaiterId?.name || 'Unassigned'} • {formatTimeAgo(r.createdAt)}
+                      </p>
+                    </div>
+                    <StatusBadge status={r.status} />
+                  </div>
+                ))}
+                {showSection('orders') && (activeSection === 'orders' ? activeOrders : activeOrders.slice(0, 6)).map((o) => (
+                  <div
+                    key={o._id}
+                    className="p-3.5 rounded-xl bg-white border border-[#b7a89a]/40 flex items-center justify-between gap-2"
+                  >
+                    <div>
+                      <p className="text-sm font-bold text-[#35251E]">
+                        Table {o.tableNumber} • {o.orderNumber}
+                      </p>
+                      <p className="text-xs text-[#5c4b43]">
+                        {o.items.length} item(s) • {formatINR(o.totalAmountINR)}
+                      </p>
+                    </div>
+                    <div className="flex flex-col items-end gap-1">
+                      <StatusBadge status={o.status} />
+                      <StatusBadge status={o.paymentStatus || 'pending'} />
+                    </div>
+                  </div>
+                ))}
+              </div>
+
+              {((activeSection === 'queue' && pendingRequests.length === 0) ||
+                (activeSection === 'orders' && activeOrders.length === 0) ||
+                (activeSection === 'all' && pendingRequests.length === 0 && activeOrders.length === 0)) && (
+                <div className="p-6 text-center text-xs text-[#5c4b43] flex items-center justify-center gap-2">
+                  <FiCheckCircle className="w-4 h-4 text-emerald-700" />
+                  All dining stations are clear.
+                </div>
+              )}
+            </div>
+            )}
+          </div>
+          )}
+
+          {/* Live Bill & Payment Status Monitor */}
+          {showSection('bills') && (
+          <div className="bg-[#fbf8f2] border border-[#b7a89a]/50 rounded-2xl p-5 space-y-4">
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              <div>
+                <h3 className="font-serif text-xl font-bold text-[#722f37] flex items-center gap-2">
+                  <FiCreditCard className="w-5 h-5" />
+                  Live Bill & Payment Status
+                </h3>
+                <p className="text-xs text-[#5c4b43]">
+                  Paid: <strong>{recentBills.filter((b) => b.paymentStatus === 'paid').length}</strong> •{' '}
+                  Pending Settlement:{' '}
+                  <strong className="text-[#722f37]">
+                    {recentBills.filter((b) => b.paymentStatus !== 'paid').length}
+                  </strong>
+                </p>
+              </div>
+
+              <div className="inline-flex p-1 rounded-xl bg-[#e8dcc6]/70 border border-[#b7a89a]/40 text-xs font-semibold">
+                {[
+                  { key: 'all', label: 'All Bills' },
+                  { key: 'pending', label: 'Unpaid' },
+                  { key: 'paid', label: 'Paid' },
+                ].map((f) => (
+                  <button
+                    key={f.key}
+                    onClick={() => setBillFilter(f.key)}
+                    className={`px-3 py-1.5 rounded-lg transition ${
+                      billFilter === f.key
+                        ? 'bg-[#722f37] text-[#e8dcc6]'
+                        : 'text-[#5c4b43] hover:text-[#35251E]'
+                    }`}
+                  >
+                    {f.label}
+                  </button>
+                ))}
+              </div>
+            </div>
+
+            <div className="overflow-x-auto rounded-xl border border-[#b7a89a]/40 bg-white">
+              <table className="w-full text-left text-xs">
+                <thead className="bg-[#e8dcc6]/70 text-[#722f37] uppercase">
+                  <tr>
+                    <th className="px-4 py-3">Table</th>
+                    <th className="px-4 py-3">Order #</th>
+                    <th className="px-4 py-3">Amount (INR)</th>
+                    <th className="px-4 py-3">Order Status</th>
+                    <th className="px-4 py-3">Payment Method</th>
+                    <th className="px-4 py-3">Bill Status</th>
+                    <th className="px-4 py-3">Time</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-[#b7a89a]/30">
+                  {recentBills
+                    .filter((b) => {
+                      if (billFilter === 'paid') return b.paymentStatus === 'paid';
+                      if (billFilter === 'pending') return b.paymentStatus !== 'paid';
+                      return true;
+                    })
+                    .map((bill) => (
+                      <tr key={bill._id}>
+                        <td className="px-4 py-3 font-bold text-[#722f37]">
+                          Table {bill.tableNumber}
+                        </td>
+                        <td className="px-4 py-3 font-semibold text-[#35251E]">
+                          {bill.orderNumber}
+                        </td>
+                        <td className="px-4 py-3 font-bold">{formatINR(bill.totalAmountINR)}</td>
+                        <td className="px-4 py-3">
+                          <StatusBadge status={bill.status} />
+                        </td>
+                        <td className="px-4 py-3 uppercase text-[#5c4b43] font-medium">
+                          {bill.paymentMethod && bill.paymentMethod !== 'pending'
+                            ? bill.paymentMethod
+                            : 'Awaiting Pay'}
+                        </td>
+                        <td className="px-4 py-3">
+                          <StatusBadge status={bill.paymentStatus || 'pending'} />
+                        </td>
+                        <td className="px-4 py-3 text-[#5c4b43]">
+                          {formatTimeAgo(bill.createdAt)}
+                        </td>
+                      </tr>
+                    ))}
+                  {recentBills.length === 0 && (
+                    <tr>
+                      <td colSpan={7} className="px-4 py-6 text-center text-[#5c4b43]">
+                        No bills recorded yet.
+                      </td>
+                    </tr>
+                  )}
+                </tbody>
+              </table>
+            </div>
+          </div>
+          )}
+        </div>
+      )}
+    </DashboardLayout>
+  );
+}

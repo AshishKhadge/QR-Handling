@@ -1,0 +1,161 @@
+import Order, { ORDER_STATUSES } from '../models/Order.js';
+import Table from '../models/Table.js';
+import { ApiError, asyncHandler } from '../middleware/errorHandler.js';
+import { dispatchNotification } from '../services/notificationService.js';
+import { emitToRoom } from '../sockets/index.js';
+import { createInvoiceForOrder } from '../services/invoiceService.js';
+
+export const getKitchenOrders = asyncHandler(async (req, res) => {
+  const filter = { restaurantId: req.tenantId };
+  if (req.query.status) {
+    filter.status = req.query.status;
+  }
+  if (req.query.branchId) {
+    filter.branchId = req.query.branchId;
+  }
+
+  const orders = await Order.find(filter)
+    .sort({ createdAt: -1 })
+    .limit(120);
+
+  const columns = {
+    new: orders.filter((o) => o.status === 'new'),
+    accepted: orders.filter((o) => o.status === 'accepted'),
+    preparing: orders.filter((o) => o.status === 'preparing'),
+    ready: orders.filter((o) => o.status === 'ready'),
+    completed: orders.filter((o) => o.status === 'served' || o.status === 'completed'),
+  };
+
+  res.json({
+    success: true,
+    orders,
+    columns,
+  });
+});
+
+export const updateOrderStatus = asyncHandler(async (req, res) => {
+  const { orderId } = req.params;
+  const { status } = req.body;
+
+  if (!ORDER_STATUSES.includes(status)) {
+    throw new ApiError(400, `Invalid order status: ${status}`);
+  }
+
+  const order = await Order.findOne({ _id: orderId, restaurantId: req.tenantId });
+  if (!order) {
+    throw new ApiError(404, 'Order not found for this restaurant');
+  }
+
+  const now = new Date();
+  order.status = status;
+  if (status === 'accepted') order.acceptedAt = now;
+  if (status === 'preparing') order.preparingAt = now;
+  if (status === 'ready') order.readyAt = now;
+  if (status === 'served') order.servedAt = now;
+  if (status === 'completed') {
+    order.completedAt = now;
+    await createInvoiceForOrder({ order });
+  }
+  if (status === 'cancelled') order.cancelledAt = now;
+
+  await order.save();
+
+  // If completed and paid, free the table or keep until cleared
+  if (status === 'completed') {
+    const activeRemaining = await Order.countDocuments({
+      restaurantId: order.restaurantId,
+      tableId: order.tableId,
+      status: { $in: ['new', 'accepted', 'preparing', 'ready', 'served'] },
+    });
+    if (activeRemaining === 0 && order.paymentStatus === 'paid') {
+      await Table.findByIdAndUpdate(order.tableId, {
+        status: 'available',
+        activeOrderId: null,
+      });
+    }
+  }
+
+  const statusMeta = {
+    accepted: {
+      type: 'order_accepted',
+      socketEvent: 'order:accepted',
+      title: `Order ${order.orderNumber} Accepted`,
+      message: `Kitchen accepted order for Table ${order.tableNumber}.`,
+    },
+    preparing: {
+      type: 'order_preparing',
+      socketEvent: 'order:preparing',
+      title: `Preparing Order ${order.orderNumber}`,
+      message: `Chef started preparing dishes for Table ${order.tableNumber}.`,
+    },
+    ready: {
+      type: 'order_ready',
+      socketEvent: 'order:ready',
+      title: `Food Ready • Table ${order.tableNumber}`,
+      message: `Order ${order.orderNumber} is ready for pickup and serving!`,
+    },
+    served: {
+      type: 'order_served',
+      socketEvent: 'order:status',
+      title: `Order Served • Table ${order.tableNumber}`,
+      message: `Order ${order.orderNumber} has been served to Table ${order.tableNumber}.`,
+    },
+    completed: {
+      type: 'order_completed',
+      socketEvent: 'order:completed',
+      title: `Order Completed • Table ${order.tableNumber}`,
+      message: `Order ${order.orderNumber} is completed.`,
+    },
+    cancelled: {
+      type: 'order_cancelled',
+      socketEvent: 'order:status',
+      title: `Order Cancelled • Table ${order.tableNumber}`,
+      message: `Order ${order.orderNumber} was cancelled.`,
+    },
+  }[status] || {
+    type: 'order_status',
+    socketEvent: 'order:status',
+    title: `Order ${order.orderNumber} Updated`,
+    message: `Status changed to ${status}.`,
+  };
+
+  const payload = { order, orderId: order._id, tableId: order.tableId, tableNumber: order.tableNumber, status };
+
+  // Broadcast to customer table
+  await dispatchNotification({
+    restaurantId: order.restaurantId,
+    branchId: order.branchId,
+    recipientRole: 'customer',
+    tableId: order.tableId,
+    tableNumber: order.tableNumber,
+    type: statusMeta.type,
+    title: statusMeta.title,
+    message: statusMeta.message,
+    payload,
+    eventKey: `order_${status}_cust:${order._id}:${now.getTime()}`,
+    socketEvent: statusMeta.socketEvent,
+  });
+
+  // Notify waiter especially when ready or status changes
+  await dispatchNotification({
+    restaurantId: order.restaurantId,
+    branchId: order.branchId,
+    recipientRole: 'waiter',
+    recipientUserId: order.assignedWaiterId,
+    tableId: order.tableId,
+    tableNumber: order.tableNumber,
+    type: statusMeta.type,
+    title: statusMeta.title,
+    message: statusMeta.message,
+    payload,
+    eventKey: `order_${status}_waiter:${order._id}:${now.getTime()}`,
+    socketEvent: statusMeta.socketEvent,
+  });
+
+  emitToRoom(`restaurant:${order.restaurantId}:kitchen`, 'order:status', payload);
+  emitToRoom(`restaurant:${order.restaurantId}:receptionist`, 'order:status', payload);
+  emitToRoom(`restaurant:${order.restaurantId}:owner`, 'order:status', payload);
+  emitToRoom(`table:${order.restaurantId}:${order.tableId}`, 'order:status', payload);
+
+  res.json({ success: true, order });
+});

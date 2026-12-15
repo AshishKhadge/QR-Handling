@@ -1,0 +1,51 @@
+import { io } from 'socket.io-client';
+
+let socketInstance = null;
+const processedEvents = new Set();
+
+export const getSocket = (token = null) => {
+  if (!socketInstance) {
+    socketInstance = io('/', {
+      transports: ['websocket', 'polling'],
+      autoConnect: true,
+      reconnection: true,
+      reconnectionAttempts: Infinity,
+      reconnectionDelay: 1000,
+      auth: token ? { token } : {},
+    });
+  } else if (token) {
+    socketInstance.auth = { token };
+    if (!socketInstance.connected) {
+      socketInstance.connect();
+    }
+  }
+  return socketInstance;
+};
+
+export const reconnectSocketWithToken = (token) => {
+  if (socketInstance) {
+    socketInstance.auth = token ? { token } : {};
+    socketInstance.disconnect().connect();
+  } else {
+    getSocket(token);
+  }
+};
+
+export const disconnectSocket = () => {
+  if (socketInstance) {
+    socketInstance.disconnect();
+    socketInstance = null;
+  }
+  processedEvents.clear();
+};
+
+export const isDuplicateSocketEvent = (eventId) => {
+  if (!eventId) return false;
+  if (processedEvents.has(eventId)) return true;
+  processedEvents.add(eventId);
+  if (processedEvents.size > 500) {
+    const first = processedEvents.values().next().value;
+    processedEvents.delete(first);
+  }
+  return false;
+};
