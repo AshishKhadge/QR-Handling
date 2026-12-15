@@ -77,7 +77,7 @@ export default function CustomerOrderPage() {
   const [activeTab, setActiveTab] = useState('menu');
   const [searchQuery, setSearchQuery] = useState('');
   const [selectedCategory, setSelectedCategory] = useState('all');
-  const [vegOnly, setVegOnly] = useState(false);
+  const [dietFilter, setDietFilter] = useState('all'); // 'all' | 'veg' | 'nonveg'
 
   // Cart & customization
   const [cart, setCart] = useState([]);
@@ -250,7 +250,8 @@ export default function CustomerOrderPage() {
 
   const filteredItems = useMemo(() => {
     return menuItems.filter((item) => {
-      if (vegOnly && !item.isVeg) return false;
+      if (dietFilter === 'veg' && !item.isVeg) return false;
+      if (dietFilter === 'nonveg' && item.isVeg) return false;
       if (selectedCategory !== 'all' && String(item.categoryId) !== selectedCategory) return false;
       if (searchQuery.trim()) {
         const q = searchQuery.toLowerCase();
@@ -261,18 +262,25 @@ export default function CustomerOrderPage() {
       }
       return true;
     });
-  }, [menuItems, vegOnly, selectedCategory, searchQuery]);
+  }, [menuItems, dietFilter, selectedCategory, searchQuery]);
 
   // Group filtered dishes according to their sorted categories
   const categoryCounts = useMemo(() => {
     const map = {};
     for (const item of menuItems) {
-      if (vegOnly && !item.isVeg) continue;
+      if (dietFilter === 'veg' && !item.isVeg) continue;
+      if (dietFilter === 'nonveg' && item.isVeg) continue;
       const cid = String(item.categoryId);
       map[cid] = (map[cid] || 0) + 1;
     }
     return map;
-  }, [menuItems, vegOnly]);
+  }, [menuItems, dietFilter]);
+
+  const dietTotalCount = useMemo(() => {
+    if (dietFilter === 'veg') return menuItems.filter((m) => m.isVeg).length;
+    if (dietFilter === 'nonveg') return menuItems.filter((m) => !m.isVeg).length;
+    return menuItems.length;
+  }, [menuItems, dietFilter]);
 
   const groupedMenuSections = useMemo(() => {
     const activeCats =
@@ -934,9 +942,9 @@ export default function CustomerOrderPage() {
         {/* MENU TAB */}
         {activeTab === 'menu' && (
           <div>
-            {/* Sticky Mobile Search + Veg Filter + Category Chips */}
+            {/* Sticky Mobile Search + Veg / Non-Veg Filter + Category Chips */}
             <div className="sticky top-0 z-20 bg-[#fbf8f2]/95 backdrop-blur-md pt-1 pb-2.5 -mx-3.5 px-3.5 sm:mx-0 sm:px-0 border-b border-[#b7a89a]/20 mb-3.5">
-              <div className="flex items-center gap-2 mb-2.5">
+              <div className="flex flex-col sm:flex-row sm:items-center gap-2 mb-2.5">
                 <div className="relative flex-1">
                   <FiSearch className="w-4 h-4 text-[#8d7d6f] absolute left-3 top-1/2 -translate-y-1/2" />
                   <input
@@ -956,17 +964,45 @@ export default function CustomerOrderPage() {
                     </button>
                   )}
                 </div>
-                <button
-                  onClick={() => setVegOnly((v) => !v)}
-                  className={`px-3 py-2.5 rounded-xl border text-xs font-semibold flex items-center justify-center gap-1.5 shrink-0 transition min-h-[42px] ${
-                    vegOnly
-                      ? 'bg-emerald-50 border-emerald-600 text-emerald-800'
-                      : 'bg-white border-[#b7a89a]/60 text-[#35251E]'
-                  }`}
-                >
-                  <VegBadge isVeg />
-                  <span>Veg</span>
-                </button>
+
+                {/* Dietary Filter: All / Veg / Non-Veg */}
+                <div className="inline-flex items-center p-1 rounded-xl bg-white border border-[#b7a89a]/60 gap-1 shrink-0 self-start sm:self-auto">
+                  <button
+                    type="button"
+                    onClick={() => setDietFilter('all')}
+                    className={`px-3 py-1.5 rounded-lg text-xs font-semibold transition min-h-[34px] ${
+                      dietFilter === 'all'
+                        ? 'bg-[#722f37] text-[#e8dcc6]'
+                        : 'text-[#35251E] hover:bg-[#e8dcc6]/50'
+                    }`}
+                  >
+                    All
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setDietFilter((d) => (d === 'veg' ? 'all' : 'veg'))}
+                    className={`px-3 py-1.5 rounded-lg text-xs font-semibold inline-flex items-center gap-1.5 transition min-h-[34px] border ${
+                      dietFilter === 'veg'
+                        ? 'bg-emerald-50 border-emerald-600 text-emerald-800'
+                        : 'border-transparent text-[#35251E] hover:bg-emerald-50/50'
+                    }`}
+                  >
+                    <VegBadge isVeg />
+                    <span>Veg</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setDietFilter((d) => (d === 'nonveg' ? 'all' : 'nonveg'))}
+                    className={`px-3 py-1.5 rounded-lg text-xs font-semibold inline-flex items-center gap-1.5 transition min-h-[34px] border ${
+                      dietFilter === 'nonveg'
+                        ? 'bg-red-50 border-red-600 text-red-800'
+                        : 'border-transparent text-[#35251E] hover:bg-red-50/50'
+                    }`}
+                  >
+                    <VegBadge isVeg={false} />
+                    <span>Non-Veg</span>
+                  </button>
+                </div>
               </div>
 
               {/* Categories Horizontal Pills */}
@@ -979,7 +1015,7 @@ export default function CustomerOrderPage() {
                       : 'bg-white text-[#35251E] border-[#b7a89a]/50'
                   }`}
                 >
-                  All ({vegOnly ? menuItems.filter((m) => m.isVeg).length : menuItems.length})
+                  All ({dietTotalCount})
                 </button>
                 {categories.map((cat) => {
                   const count = categoryCounts[String(cat._id)] || 0;
@@ -1144,12 +1180,12 @@ export default function CustomerOrderPage() {
             {filteredItems.length === 0 && (
               <div className="p-8 text-center bg-white rounded-2xl border border-[#b7a89a]/40 mt-4">
                 <p className="font-serif text-lg text-[#722f37]">No matching dishes found</p>
-                <p className="text-xs text-[#5c4b43] mt-1">Try clearing your search or veg filter.</p>
+                <p className="text-xs text-[#5c4b43] mt-1">Try clearing your search or dietary filter.</p>
                 <button
                   onClick={() => {
                     setSearchQuery('');
                     setSelectedCategory('all');
-                    setVegOnly(false);
+                    setDietFilter('all');
                   }}
                   className="mt-3 px-4 py-2 rounded-xl bg-[#e8dcc6] text-[#722f37] text-xs font-semibold"
                 >
