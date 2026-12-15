@@ -347,6 +347,18 @@ export default function CustomerOrderPage() {
     setItemInstructions('');
   };
 
+  const addDefaultItem = (item) => {
+    if (!item.isAvailable) return;
+    const defaultVariant = item.variants?.[0] || null;
+    addCartEntry({
+      item,
+      variantName: defaultVariant?.name || '',
+      variantPrice: defaultVariant?.priceINR ?? item.priceINR,
+      addOns: [],
+      specialInstructions: '',
+    });
+  };
+
   const quickAddItem = (item) => {
     if (!item.isAvailable) return;
     if ((item.variants && item.variants.length > 0) || (item.addOnIds && item.addOnIds.length > 0)) {
@@ -1118,54 +1130,58 @@ export default function CustomerOrderPage() {
                               </p>
                             </div>
 
-                            <div className="flex items-center justify-between gap-2 mt-2.5">
-                              <div className="flex items-center gap-2">
-                                <span className="font-bold text-[15px] text-[#722f37]">
-                                  {formatINR(item.priceINR)}
+                            <div className="flex items-end justify-between gap-2 mt-2.5">
+                              <span className="font-bold text-[15px] sm:text-base text-[#722f37] pb-0.5">
+                                {formatINR(item.priceINR)}
+                              </span>
+
+                              {!item.isAvailable ? (
+                                <span className="text-[11px] font-semibold text-red-700 px-2.5 py-1 rounded-lg bg-red-50">
+                                  Sold Out
                                 </span>
-                                {item.isAvailable && (!hasOptions || qty > 0) && (
+                              ) : (
+                                <div className="flex flex-col items-stretch gap-1.5 w-[96px] shrink-0">
+                                  {qty > 0 ? (
+                                    <div className="inline-flex items-center justify-between rounded-xl bg-[#722f37] text-[#e8dcc6] shadow-sm overflow-hidden h-8">
+                                      <button
+                                        type="button"
+                                        onClick={() => decrementMenuItemFromCard(item._id)}
+                                        className="w-7 h-full flex items-center justify-center hover:bg-[#592128] active:bg-[#592128]"
+                                        aria-label="Decrease quantity"
+                                      >
+                                        <FiMinus className="w-3 h-3" />
+                                      </button>
+                                      <span className="px-1 text-xs font-bold text-center">
+                                        {qty}
+                                      </span>
+                                      <button
+                                        type="button"
+                                        onClick={() => addDefaultItem(item)}
+                                        className="w-7 h-full flex items-center justify-center hover:bg-[#592128] active:bg-[#592128]"
+                                        aria-label="Increase quantity"
+                                      >
+                                        <FiPlus className="w-3 h-3" />
+                                      </button>
+                                    </div>
+                                  ) : (
+                                    <button
+                                      type="button"
+                                      onClick={() => addDefaultItem(item)}
+                                      className="w-full py-1.5 px-2.5 rounded-xl bg-[#722f37] hover:bg-[#592128] active:scale-95 text-[#e8dcc6] text-xs font-semibold inline-flex items-center justify-center gap-1 transition shadow-sm h-8"
+                                    >
+                                      <FiPlus className="w-3.5 h-3.5" />
+                                      <span>Add</span>
+                                    </button>
+                                  )}
+
                                   <button
                                     type="button"
                                     onClick={() => openCustomizeModal(item)}
-                                    className="text-[11px] font-semibold text-[#722f37] underline decoration-[#b7a89a] underline-offset-2 hover:text-[#592128]"
+                                    className="w-full py-1 px-2 rounded-lg bg-[#fbf8f2] hover:bg-[#e8dcc6]/70 border border-[#b7a89a]/70 text-[#722f37] text-[11px] font-semibold text-center leading-tight transition"
                                   >
                                     Customize
                                   </button>
-                                )}
-                              </div>
-
-                              {!item.isAvailable ? (
-                                <span className="text-[11px] font-semibold text-red-700 px-2 py-1 rounded-lg bg-red-50">
-                                  Sold Out
-                                </span>
-                              ) : qty > 0 ? (
-                                <div className="inline-flex items-center rounded-xl bg-[#722f37] text-[#e8dcc6] shadow-sm overflow-hidden">
-                                  <button
-                                    onClick={() => decrementMenuItemFromCard(item._id)}
-                                    className="w-8 h-8 flex items-center justify-center hover:bg-[#592128] active:bg-[#592128]"
-                                    aria-label="Decrease quantity"
-                                  >
-                                    <FiMinus className="w-3.5 h-3.5" />
-                                  </button>
-                                  <span className="px-2 text-xs font-bold min-w-[24px] text-center">
-                                    {qty}
-                                  </span>
-                                  <button
-                                    onClick={() => quickAddItem(item)}
-                                    className="w-8 h-8 flex items-center justify-center hover:bg-[#592128] active:bg-[#592128]"
-                                    aria-label="Increase quantity"
-                                  >
-                                    <FiPlus className="w-3.5 h-3.5" />
-                                  </button>
                                 </div>
-                              ) : (
-                                <button
-                                  onClick={() => quickAddItem(item)}
-                                  className="px-3.5 py-2 rounded-xl bg-[#722f37] hover:bg-[#592128] active:scale-95 text-[#e8dcc6] text-xs font-semibold inline-flex items-center gap-1 transition shadow-sm min-h-[34px]"
-                                >
-                                  <FiPlus className="w-3.5 h-3.5" />
-                                  <span>{hasOptions ? 'Customize' : 'Add'}</span>
-                                </button>
                               )}
                             </div>
                           </div>
