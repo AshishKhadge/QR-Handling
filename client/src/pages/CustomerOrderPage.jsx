@@ -1191,7 +1191,7 @@ export default function CustomerOrderPage() {
                           </div>
 
                           {/* Bottom Row: Price + Curved Accent Under Image | Divider | Rounded Pill Buttons */}
-                          <div className="relative z-10 mt-3.5 flex items-center gap-3 xl:gap-4">
+                          <div className="relative z-10 mt-3.5 flex items-center gap-2.5 sm:gap-3 xl:gap-4">
                             <div className="w-24 xl:w-28 shrink-0 flex flex-col items-center justify-center">
                               <span className="font-bold text-xl xl:text-2xl text-[#722f37] tracking-tight leading-none whitespace-nowrap">
                                 {formatINR(item.priceINR)}
@@ -1211,7 +1211,7 @@ export default function CustomerOrderPage() {
                               </svg>
                             </div>
 
-                            <div className="flex-1 min-w-0 border-l border-[#e8dcc6] pl-2.5 sm:pl-3 overflow-hidden">
+                            <div className="flex-1 min-w-0 border-l border-[#e8dcc6] pl-2 sm:pl-3">
                               {!item.isAvailable ? (
                                 <div className="h-9 flex items-center justify-end">
                                   <span className="inline-block text-[11px] font-semibold text-red-700 px-3 py-1.5 rounded-full bg-red-50 border border-red-200 whitespace-nowrap">
@@ -1223,23 +1223,23 @@ export default function CustomerOrderPage() {
                                   <button
                                     type="button"
                                     onClick={() => openCustomizeModal(item)}
-                                    className="px-2.5 sm:px-3 py-1.5 rounded-full bg-white/95 hover:bg-[#e8dcc6]/50 border border-[#722f37]/45 hover:border-[#722f37] text-[#722f37] text-[11px] sm:text-xs font-semibold whitespace-nowrap inline-flex items-center justify-center gap-1 h-9 transition shadow-sm shrink-0"
+                                    className="px-2 sm:px-3 py-1.5 rounded-full bg-white/95 hover:bg-[#e8dcc6]/50 border border-[#722f37]/45 hover:border-[#722f37] text-[#722f37] text-[10.5px] sm:text-xs font-semibold whitespace-nowrap inline-flex items-center justify-center gap-1 h-8 sm:h-9 transition shadow-sm shrink-0"
                                   >
                                     <FiSliders className="w-3 h-3 sm:w-3.5 sm:h-3.5 shrink-0" />
                                     <span>Customize</span>
                                   </button>
 
                                   {qty > 0 ? (
-                                    <div className="flex-1 xl:flex-none xl:min-w-[92px] inline-flex items-center justify-between rounded-full bg-[#722f37] text-[#FFF4DF] border border-[#D5A64A]/40 shadow-wine overflow-hidden h-9">
+                                    <div className="flex-1 sm:flex-none sm:min-w-[92px] inline-flex items-center justify-between rounded-full bg-[#722f37] text-[#FFF4DF] border border-[#D5A64A]/40 shadow-wine overflow-hidden h-8 sm:h-9">
                                       <button
                                         type="button"
                                         onClick={() => decrementMenuItemFromCard(item._id)}
                                         className="w-7 sm:w-8 h-full flex items-center justify-center hover:bg-[#592128] active:bg-[#592128]"
                                         aria-label="Decrease quantity"
                                       >
-                                        <FiMinus className="w-3.5 h-3.5" />
+                                        <FiMinus className="w-3 sm:w-3.5 h-3 sm:h-3.5" />
                                       </button>
-                                      <span className="px-1 text-xs font-bold text-center">
+                                      <span className="px-1 text-[11px] sm:text-xs font-bold text-center">
                                         {qty}
                                       </span>
                                       <button
@@ -1248,16 +1248,16 @@ export default function CustomerOrderPage() {
                                         className="w-7 sm:w-8 h-full flex items-center justify-center hover:bg-[#592128] active:bg-[#592128]"
                                         aria-label="Increase quantity"
                                       >
-                                        <FiPlus className="w-3.5 h-3.5" />
+                                        <FiPlus className="w-3 sm:w-3.5 h-3 sm:h-3.5" />
                                       </button>
                                     </div>
                                   ) : (
                                     <button
                                       type="button"
                                       onClick={() => addDefaultItem(item)}
-                                      className="flex-1 xl:flex-none xl:min-w-[84px] px-3 sm:px-4 py-1.5 rounded-full bg-[#722f37] hover:bg-[#592128] active:scale-95 text-[#FFF4DF] border border-[#D5A64A]/40 text-[11px] sm:text-xs font-semibold inline-flex items-center justify-center gap-1 whitespace-nowrap transition shadow-wine h-9"
+                                      className="flex-1 sm:flex-none sm:min-w-[84px] px-2.5 sm:px-4 py-1.5 rounded-full bg-[#722f37] hover:bg-[#592128] active:scale-95 text-[#FFF4DF] border border-[#D5A64A]/40 text-[10.5px] sm:text-xs font-semibold inline-flex items-center justify-center gap-1 whitespace-nowrap transition shadow-wine h-8 sm:h-9"
                                     >
-                                      <FiPlus className="w-3.5 h-3.5 shrink-0" />
+                                      <FiPlus className="w-3 h-3 sm:w-3.5 sm:h-3.5 shrink-0" />
                                       <span>Add</span>
                                     </button>
                                   )}
