@@ -1,6 +1,6 @@
 import React, { useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
-import { FiMenu, FiX } from 'react-icons/fi';
+import { FiLogOut, FiMenu, FiX } from 'react-icons/fi';
 import api from '../services/api';
 import { useAuth } from '../context/AuthContext';
 import { getRoleRoute } from '../utils/format';
@@ -11,7 +11,7 @@ import InteractiveShowcases from '../components/landing/InteractiveShowcases';
 import FeaturesAndPricing from '../components/landing/FeaturesAndPricing';
 
 export default function LandingPage() {
-  const { user } = useAuth();
+  const { user, logout } = useAuth();
   const [plans, setPlans] = useState([]);
   const [showcase, setShowcase] = useState(null);
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
@@ -64,12 +64,23 @@ export default function LandingPage() {
               Live QR Demo
             </Link>
             {user ? (
-              <Link
-                to={getRoleRoute(user.role)}
-                className="px-3 sm:px-4 py-1.5 sm:py-2 rounded-xl bg-[#722f37] hover:bg-[#592128] text-[#e8dcc6] text-[11px] sm:text-xs font-semibold shadow-wine transition"
-              >
-                Go to Dashboard →
-              </Link>
+              <>
+                <Link
+                  to={getRoleRoute(user.role)}
+                  className="px-3 sm:px-4 py-1.5 sm:py-2 rounded-xl bg-[#722f37] hover:bg-[#592128] text-[#e8dcc6] text-[11px] sm:text-xs font-semibold shadow-wine transition"
+                >
+                  Go to Dashboard →
+                </Link>
+                <button
+                  type="button"
+                  onClick={logout}
+                  title="Logout"
+                  className="px-2.5 sm:px-3.5 py-1.5 sm:py-2 rounded-xl border border-[#b7a89a] text-[11px] sm:text-xs font-semibold text-[#722f37] hover:bg-[#e8dcc6]/50 inline-flex items-center gap-1 transition"
+                >
+                  <FiLogOut className="w-3.5 h-3.5" />
+                  <span className="hidden sm:inline">Logout</span>
+                </button>
+              </>
             ) : (
               <>
                 <Link
