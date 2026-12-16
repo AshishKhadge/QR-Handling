@@ -156,53 +156,57 @@ export default function HowItWorksStory() {
               initial={{ opacity: 0, y: 12 }}
               animate={{ opacity: 1, y: 0 }}
               transition={{ duration: 0.3 }}
-              className="rounded-3xl bg-[#722f37] text-[#e8dcc6] p-7 shadow-wine border border-[#592128]"
+              className="rounded-3xl bg-[#722f37] text-[#e8dcc6] p-4 sm:p-7 shadow-wine border border-[#592128]"
             >
-              <div className="flex items-center justify-between mb-6">
-                <span className="px-3 py-1 rounded-full bg-[#D5A64A] text-[#35251E] text-xs font-bold">
+              <div className="flex flex-wrap items-center justify-between gap-2 mb-4 sm:mb-6">
+                <span className="px-3 py-1 rounded-full bg-[#D5A64A] text-[#35251E] text-[11px] sm:text-xs font-bold whitespace-nowrap">
                   Step {current.num} • {current.badge}
                 </span>
-                <span className="text-xs text-[#b7a89a]">Interactive Preview</span>
+                <span className="text-[11px] sm:text-xs text-[#b7a89a] whitespace-nowrap">
+                  Interactive Preview
+                </span>
               </div>
 
               {/* Dynamic Scene Box */}
-              <div className="rounded-2xl bg-[#fbf8f2] text-[#35251E] p-5 space-y-4">
-                <div className="flex items-center justify-between border-b border-[#b7a89a]/35 pb-3">
-                  <div>
-                    <p className="text-[11px] uppercase tracking-wider font-bold text-[#722f37]">
+              <div className="rounded-2xl bg-[#fbf8f2] text-[#35251E] p-4 sm:p-5 space-y-3.5 sm:space-y-4">
+                <div className="flex items-start justify-between gap-3 border-b border-[#b7a89a]/35 pb-3">
+                  <div className="min-w-0">
+                    <p className="text-[10px] sm:text-[11px] uppercase tracking-wider font-bold text-[#722f37]">
                       {current.title}
                     </p>
-                    <h4 className="font-serif text-xl font-bold mt-0.5">{current.visualTitle}</h4>
+                    <h4 className="font-serif text-lg sm:text-xl font-bold mt-0.5 leading-snug">
+                      {current.visualTitle}
+                    </h4>
                   </div>
-                  <div className="w-10 h-10 rounded-xl bg-[#e8dcc6] text-[#722f37] flex items-center justify-center">
+                  <div className="w-10 h-10 rounded-xl bg-[#e8dcc6] text-[#722f37] flex items-center justify-center shrink-0">
                     <current.icon className="w-5 h-5" />
                   </div>
                 </div>
 
-                <p className="text-xs text-[#5c4b43]">{current.visualSub}</p>
+                <p className="text-xs text-[#5c4b43] leading-relaxed">{current.visualSub}</p>
 
                 {/* Step-specific realistic UI snippet */}
                 {activeStep === 1 && (
-                  <div className="p-3 rounded-xl bg-[#e8dcc6]/50 border border-[#b7a89a]/50 flex items-center justify-between">
-                    <div className="flex items-center gap-2.5">
+                  <div className="p-3 rounded-xl bg-[#e8dcc6]/50 border border-[#b7a89a]/50 flex items-center justify-between gap-2">
+                    <div className="flex items-center gap-2.5 min-w-0">
                       <VegBadge isVeg />
-                      <div>
-                        <p className="text-xs font-bold">Dal Makhani Royale</p>
+                      <div className="min-w-0">
+                        <p className="text-xs font-bold truncate">Dal Makhani Royale</p>
                         <p className="text-[11px] text-[#5c4b43]">₹425 • Popular</p>
                       </div>
                     </div>
-                    <span className="px-3 py-1 rounded-lg bg-[#722f37] text-[#e8dcc6] text-[11px] font-semibold">
+                    <span className="px-3 py-1 rounded-lg bg-[#722f37] text-[#e8dcc6] text-[11px] font-semibold shrink-0">
                       + Add
                     </span>
                   </div>
                 )}
 
                 {activeStep >= 3 && (
-                  <div className="grid grid-cols-4 gap-1.5 pt-1">
+                  <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 pt-1">
                     {['New', 'Accepted', 'Preparing', 'Ready'].map((st, idx) => (
                       <div
                         key={st}
-                        className={`text-center py-2 rounded-lg text-[10px] font-bold ${
+                        className={`text-center py-2 px-2 rounded-lg text-[11px] sm:text-[10px] font-bold whitespace-nowrap ${
                           idx <= activeStep - 3
                             ? 'bg-[#722f37] text-[#e8dcc6]'
                             : 'bg-[#e8dcc6]/60 text-[#8d7d6f]'
