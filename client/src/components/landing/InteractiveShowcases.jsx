@@ -69,36 +69,45 @@ export default function InteractiveShowcases({ showcase }) {
                   <button
                     key={t._id}
                     onClick={() => setSelectedTable(t)}
-                    className={`p-4 rounded-2xl border text-left transition-all ${
+                    className={`p-3.5 sm:p-4 rounded-2xl border text-left flex flex-col justify-between h-full transition-all ${
                       isSelected
                         ? 'bg-[#722f37] text-[#e8dcc6] border-[#722f37] shadow-wine scale-[1.02]'
                         : 'bg-[#fbf8f2] text-[#35251E] border-[#b7a89a]/60 hover:border-[#722f37]'
                     }`}
                   >
-                    <div className="flex items-center justify-between">
-                      <span className="font-serif text-xl font-bold">T{t.tableNumber}</span>
-                      <span
-                        className={`w-2.5 h-2.5 rounded-full ${
-                          t.status === 'occupied'
-                            ? 'bg-[#D5A64A]'
-                            : t.status === 'available'
-                            ? 'bg-emerald-500'
-                            : 'bg-[#b7a89a]'
+                    <div>
+                      <div className="flex items-center justify-between">
+                        <span className="font-serif text-xl font-bold">T{t.tableNumber}</span>
+                        <span
+                          className={`w-2.5 h-2.5 rounded-full shrink-0 ${
+                            t.status === 'occupied'
+                              ? 'bg-[#D5A64A]'
+                              : t.status === 'available'
+                              ? 'bg-emerald-500'
+                              : 'bg-[#b7a89a]'
+                          }`}
+                        />
+                      </div>
+                      <p
+                        title={`${t.floorZone} • ${t.capacity} Seats`}
+                        className={`text-[11px] mt-1 truncate ${
+                          isSelected ? 'text-[#e8dcc6]/80' : 'text-[#5c4b43]'
                         }`}
-                      />
+                      >
+                        {t.floorZone} • {t.capacity} Seats
+                      </p>
                     </div>
-                    <p
-                      className={`text-[11px] mt-1 ${
-                        isSelected ? 'text-[#e8dcc6]/80' : 'text-[#5c4b43]'
+                    <div
+                      className={`mt-3 pt-2 border-t flex items-center justify-between gap-1.5 ${
+                        isSelected ? 'border-white/15' : 'border-[#b7a89a]/25'
                       }`}
                     >
-                      {t.floorZone} • {t.capacity} Seats
-                    </p>
-                    <div className="mt-3 flex items-center justify-between">
-                      <span className="text-[10px] uppercase font-bold tracking-wider">
+                      <span className="text-[9px] sm:text-[10px] uppercase font-bold tracking-wider whitespace-nowrap">
                         {t.status}
                       </span>
-                      <span className="text-[10px] opacity-80">QR Ready</span>
+                      <span className="text-[9px] sm:text-[10px] opacity-80 whitespace-nowrap shrink-0">
+                        QR Ready
+                      </span>
                     </div>
                   </button>
                 );
