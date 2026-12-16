@@ -1100,8 +1100,8 @@ export default function CustomerOrderPage() {
                     )}
                   </div>
 
-                  {/* Responsive Dish Grid: 1 col mobile, 2 cols tablet/laptop, 3 cols big screens */}
-                  <div className="grid grid-cols-1 md:grid-cols-2 2xl:grid-cols-3 gap-3 lg:gap-4">
+                  {/* Responsive Dish Grid: 1 col mobile & compact lg (beside cart), 2 cols tablet/laptop/big screens */}
+                  <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-1 xl:grid-cols-2 gap-3.5 lg:gap-4">
                     {dishes.map((item) => {
                       const qty = itemQtyInCart[item._id] || 0;
                       const hasOptions = Boolean(item.variants?.length || item.addOnIds?.length);
@@ -1137,10 +1137,10 @@ export default function CustomerOrderPage() {
                           </svg>
 
                           {/* Top Row: Large Food Image + Editorial Details */}
-                          <div className="relative z-10 flex gap-3 sm:gap-4 items-start">
+                          <div className="relative z-10 flex gap-3 xl:gap-4 items-start">
                             <div
                               onClick={() => item.isAvailable && openCustomizeModal(item)}
-                              className="w-24 h-24 sm:w-32 sm:h-32 rounded-2xl overflow-hidden bg-[#e8dcc6] shrink-0 cursor-pointer relative shadow-md ring-2 ring-white"
+                              className="w-24 h-24 xl:w-28 xl:h-28 rounded-2xl overflow-hidden bg-[#e8dcc6] shrink-0 cursor-pointer relative shadow-md ring-2 ring-white"
                             >
                               {item.image ? (
                                 <img
@@ -1178,29 +1178,29 @@ export default function CustomerOrderPage() {
                                 </span>
                               </div>
 
-                              <h3 className="font-serif font-bold text-base sm:text-xl text-[#35251E] group-hover:text-[#722f37] transition-colors mt-1.5 leading-snug line-clamp-2">
+                              <h3 className="font-serif font-bold text-base xl:text-[18px] text-[#35251E] group-hover:text-[#722f37] transition-colors mt-1.5 leading-snug line-clamp-2">
                                 {item.name}
                               </h3>
 
-                              <div className="w-10 h-[3px] rounded-full bg-[#722f37] my-1.5 sm:my-2" />
+                              <div className="w-10 h-[3px] rounded-full bg-[#722f37] my-1.5 xl:my-2" />
 
-                              <p className="text-[11px] sm:text-[13px] text-[#5c4b43] line-clamp-2 leading-relaxed">
+                              <p className="text-[11px] sm:text-xs text-[#5c4b43] line-clamp-2 leading-relaxed">
                                 {item.description}
                               </p>
                             </div>
                           </div>
 
                           {/* Bottom Row: Price + Curved Accent Under Image | Divider | Rounded Pill Buttons */}
-                          <div className="relative z-10 mt-3.5 flex items-center gap-3 sm:gap-4">
-                            <div className="w-24 sm:w-32 shrink-0 flex flex-col items-center justify-center">
-                              <span className="font-bold text-xl sm:text-2xl text-[#722f37] tracking-tight leading-none whitespace-nowrap">
+                          <div className="relative z-10 mt-3.5 flex items-center gap-3 xl:gap-4">
+                            <div className="w-24 xl:w-28 shrink-0 flex flex-col items-center justify-center">
+                              <span className="font-bold text-xl xl:text-2xl text-[#722f37] tracking-tight leading-none whitespace-nowrap">
                                 {formatINR(item.priceINR)}
                               </span>
                               <svg
                                 viewBox="0 0 80 10"
                                 fill="none"
                                 aria-hidden="true"
-                                className="w-14 sm:w-16 h-2 text-[#D5A64A] mt-1"
+                                className="w-14 xl:w-16 h-2 text-[#D5A64A] mt-1"
                               >
                                 <path
                                   d="M4 7C26 2 54 2 76 6"
@@ -1211,9 +1211,9 @@ export default function CustomerOrderPage() {
                               </svg>
                             </div>
 
-                            <div className="flex-1 min-w-0 border-l border-[#e8dcc6] pl-2.5 sm:pl-3.5">
+                            <div className="flex-1 min-w-0 border-l border-[#e8dcc6] pl-2.5 sm:pl-3 overflow-hidden">
                               {!item.isAvailable ? (
-                                <div className="h-9 sm:h-10 flex items-center justify-end">
+                                <div className="h-9 flex items-center justify-end">
                                   <span className="inline-block text-[11px] font-semibold text-red-700 px-3 py-1.5 rounded-full bg-red-50 border border-red-200 whitespace-nowrap">
                                     Sold Out
                                   </span>
@@ -1223,14 +1223,14 @@ export default function CustomerOrderPage() {
                                   <button
                                     type="button"
                                     onClick={() => openCustomizeModal(item)}
-                                    className="px-2.5 sm:px-3.5 py-1.5 rounded-full bg-white/95 hover:bg-[#e8dcc6]/50 border border-[#722f37]/45 hover:border-[#722f37] text-[#722f37] text-[11px] sm:text-xs font-semibold whitespace-nowrap inline-flex items-center justify-center gap-1 sm:gap-1.5 h-9 sm:h-10 transition shadow-sm shrink-0"
+                                    className="px-2.5 sm:px-3 py-1.5 rounded-full bg-white/95 hover:bg-[#e8dcc6]/50 border border-[#722f37]/45 hover:border-[#722f37] text-[#722f37] text-[11px] sm:text-xs font-semibold whitespace-nowrap inline-flex items-center justify-center gap-1 h-9 transition shadow-sm shrink-0"
                                   >
                                     <FiSliders className="w-3 h-3 sm:w-3.5 sm:h-3.5 shrink-0" />
                                     <span>Customize</span>
                                   </button>
 
                                   {qty > 0 ? (
-                                    <div className="flex-1 sm:flex-none sm:min-w-[96px] inline-flex items-center justify-between rounded-full bg-[#722f37] text-[#FFF4DF] border border-[#D5A64A]/40 shadow-wine overflow-hidden h-9 sm:h-10">
+                                    <div className="flex-1 xl:flex-none xl:min-w-[92px] inline-flex items-center justify-between rounded-full bg-[#722f37] text-[#FFF4DF] border border-[#D5A64A]/40 shadow-wine overflow-hidden h-9">
                                       <button
                                         type="button"
                                         onClick={() => decrementMenuItemFromCard(item._id)}
@@ -1255,7 +1255,7 @@ export default function CustomerOrderPage() {
                                     <button
                                       type="button"
                                       onClick={() => addDefaultItem(item)}
-                                      className="flex-1 sm:flex-none sm:min-w-[88px] px-3 sm:px-4 py-1.5 rounded-full bg-[#722f37] hover:bg-[#592128] active:scale-95 text-[#FFF4DF] border border-[#D5A64A]/40 text-[11px] sm:text-xs font-semibold inline-flex items-center justify-center gap-1 whitespace-nowrap transition shadow-wine h-9 sm:h-10"
+                                      className="flex-1 xl:flex-none xl:min-w-[84px] px-3 sm:px-4 py-1.5 rounded-full bg-[#722f37] hover:bg-[#592128] active:scale-95 text-[#FFF4DF] border border-[#D5A64A]/40 text-[11px] sm:text-xs font-semibold inline-flex items-center justify-center gap-1 whitespace-nowrap transition shadow-wine h-9"
                                     >
                                       <FiPlus className="w-3.5 h-3.5 shrink-0" />
                                       <span>Add</span>
