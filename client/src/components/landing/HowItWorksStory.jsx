@@ -168,7 +168,7 @@ export default function HowItWorksStory() {
               </div>
 
               {/* Dynamic Scene Box */}
-              <div className="rounded-2xl bg-[#fbf8f2] text-[#35251E] p-4 sm:p-5 space-y-3.5 sm:space-y-4">
+              <div className="rounded-2xl bg-[#fbf8f2] text-[#35251E] p-4 sm:p-5 space-y-3.5 sm:space-y-4 overflow-hidden">
                 <div className="flex items-start justify-between gap-3 border-b border-[#b7a89a]/35 pb-3">
                   <div className="min-w-0">
                     <p className="text-[10px] sm:text-[11px] uppercase tracking-wider font-bold text-[#722f37]">
@@ -202,11 +202,11 @@ export default function HowItWorksStory() {
                 )}
 
                 {activeStep >= 3 && (
-                  <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 pt-1">
+                  <div className="grid grid-cols-2 md:grid-cols-4 lg:grid-cols-2 xl:grid-cols-4 gap-2 pt-1">
                     {['New', 'Accepted', 'Preparing', 'Ready'].map((st, idx) => (
                       <div
                         key={st}
-                        className={`text-center py-2 px-2 rounded-lg text-[11px] sm:text-[10px] font-bold whitespace-nowrap ${
+                        className={`text-center py-2 px-2 rounded-lg text-[11px] font-bold whitespace-nowrap ${
                           idx <= activeStep - 3
                             ? 'bg-[#722f37] text-[#e8dcc6]'
                             : 'bg-[#e8dcc6]/60 text-[#8d7d6f]'

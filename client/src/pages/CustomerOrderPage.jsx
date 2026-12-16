@@ -1359,7 +1359,7 @@ export default function CustomerOrderPage() {
                         {ORDER_STEPS.map((step, idx) => {
                           const done = idx <= currentIdx;
                           return (
-                            <div key={step.key} className="flex flex-col items-center flex-1">
+                            <div key={step.key} className="flex flex-col items-center flex-1 min-w-0">
                               <div
                                 className={`w-6 h-6 sm:w-7 sm:h-7 rounded-full flex items-center justify-center text-[11px] font-bold border-2 transition-all ${
                                   done
@@ -1370,7 +1370,7 @@ export default function CustomerOrderPage() {
                                 {done ? <FiCheck className="w-3 h-3" /> : idx + 1}
                               </div>
                               <span
-                                className={`text-[9px] sm:text-[10px] mt-1 font-semibold ${
+                                className={`text-[9px] sm:text-[10px] mt-1 font-semibold truncate max-w-full ${
                                   done ? 'text-[#722f37]' : 'text-[#8d7d6f]'
                                 }`}
                               >
