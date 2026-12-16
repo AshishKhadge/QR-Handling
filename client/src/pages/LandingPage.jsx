@@ -91,7 +91,7 @@ export default function LandingPage() {
                 </Link>
                 <Link
                   to="/register"
-                  className="px-2.5 sm:px-4 py-1.5 sm:py-2 rounded-xl bg-[#722f37] hover:bg-[#592128] text-[#e8dcc6] text-[11px] sm:text-xs font-semibold shadow-wine transition"
+                  className="hidden md:inline-flex px-4 py-2 rounded-xl bg-[#722f37] hover:bg-[#592128] text-[#e8dcc6] text-xs font-semibold shadow-wine transition"
                 >
                   Start Trial
                 </Link>
@@ -133,6 +133,15 @@ export default function LandingPage() {
             >
               Open Live Table 1 QR Menu →
             </Link>
+            {!user && (
+              <Link
+                to="/register"
+                onClick={() => setMobileMenuOpen(false)}
+                className="block py-2.5 px-3 rounded-xl bg-[#722f37] text-[#e8dcc6] text-center font-bold shadow-wine"
+              >
+                Start Trial
+              </Link>
+            )}
           </div>
         )}
       </header>
