@@ -4,6 +4,7 @@ import { AnimatePresence, motion } from 'framer-motion';
 import api from '../../services/api';
 import { isRealtimeSocketEnabled } from '../../services/socket';
 import { formatTimeAgo } from '../../utils/format';
+import { initAudioUnlockListeners, unlockAudio } from '../../utils/sound';
 
 export default function NotificationBell({ refreshTrigger = 0 }) {
   const [open, setOpen] = useState(false);
@@ -24,12 +25,13 @@ export default function NotificationBell({ refreshTrigger = 0 }) {
   };
 
   useEffect(() => {
+    initAudioUnlockListeners();
     loadNotifications();
     const poll =
       !isRealtimeSocketEnabled() &&
       setInterval(() => {
         if (document.visibilityState === 'visible') loadNotifications();
-      }, 8000);
+      }, 5000);
     return () => {
       if (poll) clearInterval(poll);
     };
@@ -39,6 +41,7 @@ export default function NotificationBell({ refreshTrigger = 0 }) {
     const next = !soundEnabled;
     setSoundEnabled(next);
     localStorage.setItem('tableflow_sound', String(next));
+    if (next) unlockAudio();
   };
 
   const markRead = async (id) => {
