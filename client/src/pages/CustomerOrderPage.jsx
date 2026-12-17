@@ -1835,60 +1835,39 @@ export default function CustomerOrderPage() {
                       </div>
                     </div>
 
-                    {/* Mobile-Friendly Payment Actions */}
-                    <div className="pt-1">
-                      {order.paymentStatus !== 'paid' ? (
-                        <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
-                          <button
-                            onClick={() => startRazorpayPayment(order)}
-                            disabled={paymentProcessing}
-                            className="w-full py-3 px-4 rounded-xl bg-[#722f37] hover:bg-[#592128] active:scale-[0.99] text-[#e8dcc6] text-xs font-semibold inline-flex items-center justify-center gap-2 shadow-wine transition"
-                          >
-                            <FiCreditCard className="w-4 h-4" />
-                            Pay Online (Razorpay)
-                          </button>
-                          <button
-                            onClick={() => settleCashPayment(order)}
-                            disabled={paymentProcessing}
-                            className="w-full py-3 px-4 rounded-xl bg-[#e8dcc6] hover:bg-[#b7a89a]/40 text-[#35251E] border border-[#b7a89a] text-xs font-semibold"
-                          >
-                            Pay Cash at Table
-                          </button>
+                    {order.paymentStatus === 'paid' && (
+                      <div className="pt-1 flex flex-wrap items-center justify-between gap-2">
+                        <span className="text-xs font-semibold text-emerald-700 inline-flex items-center gap-1.5">
+                          <FiCheckCircle className="w-4 h-4" />
+                          Settled via {order.paymentMethod?.toUpperCase()}
+                        </span>
+                        <div className="flex flex-wrap items-center gap-2">
+                          {invoicesByOrderId[String(order._id)] && (
+                            <button
+                              onClick={() =>
+                                setViewingBill({
+                                  order,
+                                  invoice: invoicesByOrderId[String(order._id)],
+                                })
+                              }
+                              className="px-3.5 py-2 rounded-xl bg-[#722f37] text-[#e8dcc6] text-xs font-semibold inline-flex items-center gap-1.5"
+                            >
+                              <FiFileText className="w-3.5 h-3.5" />
+                              View Bill
+                            </button>
+                          )}
+                          {entitlements?.customerReviews !== false && (
+                            <button
+                              onClick={() => setReviewOpen(true)}
+                              className="px-3.5 py-2 rounded-xl bg-[#D5A64A]/25 border border-[#D5A64A] text-[#35251E] text-xs font-semibold inline-flex items-center gap-1.5"
+                            >
+                              <FiStar className="w-3.5 h-3.5" />
+                              Rate Experience
+                            </button>
+                          )}
                         </div>
-                      ) : (
-                        <div className="flex flex-wrap items-center justify-between gap-2">
-                          <span className="text-xs font-semibold text-emerald-700 inline-flex items-center gap-1.5">
-                            <FiCheckCircle className="w-4 h-4" />
-                            Settled via {order.paymentMethod?.toUpperCase()}
-                          </span>
-                          <div className="flex flex-wrap items-center gap-2">
-                            {invoicesByOrderId[String(order._id)] && (
-                              <button
-                                onClick={() =>
-                                  setViewingBill({
-                                    order,
-                                    invoice: invoicesByOrderId[String(order._id)],
-                                  })
-                                }
-                                className="px-3.5 py-2 rounded-xl bg-[#722f37] text-[#e8dcc6] text-xs font-semibold inline-flex items-center gap-1.5"
-                              >
-                                <FiFileText className="w-3.5 h-3.5" />
-                                View Bill
-                              </button>
-                            )}
-                            {entitlements?.customerReviews !== false && (
-                              <button
-                                onClick={() => setReviewOpen(true)}
-                                className="px-3.5 py-2 rounded-xl bg-[#D5A64A]/25 border border-[#D5A64A] text-[#35251E] text-xs font-semibold inline-flex items-center gap-1.5"
-                              >
-                                <FiStar className="w-3.5 h-3.5" />
-                                Rate Experience
-                              </button>
-                            )}
-                          </div>
-                        </div>
-                      )}
-                    </div>
+                      </div>
+                    )}
                   </div>
                 );
               })}
