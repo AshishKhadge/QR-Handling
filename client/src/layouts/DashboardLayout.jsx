@@ -23,7 +23,7 @@ export default function DashboardLayout({
   onTabChange = null,
   notificationTrigger = 0,
 }) {
-  const { user, restaurant, logout } = useAuth();
+  const { user, logout } = useAuth();
   const [sidebarOpen, setSidebarOpen] = useState(false);
   const [collapsed, setCollapsed] = useState(false);
   const navigate = useNavigate();
@@ -84,27 +84,6 @@ export default function DashboardLayout({
 
         {/* Scrollable Navigation Area */}
         <div className="flex-1 min-h-0 overflow-y-auto px-3.5 py-4 space-y-5">
-          {restaurant && !collapsed && (
-            <div className="p-3.5 rounded-2xl bg-[#592128]/90 border border-[#b7a89a]/25">
-              <p className="text-[10px] uppercase tracking-[0.2em] text-[#b7a89a] font-semibold">
-                Active Restaurant
-              </p>
-              <p className="font-serif font-bold text-base text-[#FFF4DF] mt-0.5 truncate">
-                {restaurant.name}
-              </p>
-              <div className="flex items-center justify-between mt-2 text-[11px] text-[#e8dcc6]/80">
-                <span className="truncate">/{restaurant.slug}</span>
-                <Link
-                  to={`/restaurant/${restaurant.slug}/table/1`}
-                  target="_blank"
-                  className="text-[#D5A64A] hover:underline font-medium shrink-0"
-                >
-                  Test QR →
-                </Link>
-              </div>
-            </div>
-          )}
-
           {/* Optional in-dashboard tabs (used by Owner/SuperAdmin consoles) */}
           {navItems && navItems.length > 0 && (
             <div>
