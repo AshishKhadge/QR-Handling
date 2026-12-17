@@ -14,6 +14,7 @@ import {
   FiDownload,
   FiDroplet,
   FiFileText,
+  FiHeart,
   FiKey,
   FiLock,
   FiMinus,
@@ -146,16 +147,44 @@ export default function CustomerOrderPage() {
   const [otherServiceText, setOtherServiceText] = useState('');
   const [sendingService, setSendingService] = useState(false);
 
-  // Payment & Invoice
+  // Payment, Tip & Billing Flow
   const [razorpayModalData, setRazorpayModalData] = useState(null);
   const [paymentProcessing, setPaymentProcessing] = useState(false);
   const [latestInvoice, setLatestInvoice] = useState(null);
   const [invoicesByOrderId, setInvoicesByOrderId] = useState({});
   const [viewingBill, setViewingBill] = useState(null);
+  const [billingOptionsOpen, setBillingOptionsOpen] = useState(false);
+  const [tipAmount, setTipAmount] = useState(0);
+  const [customTipInput, setCustomTipInput] = useState('');
+  const [selectedTablePayMethod, setSelectedTablePayMethod] = useState('cash');
+  const [sendingBillRequest, setSendingBillRequest] = useState(false);
+  const [thankYouPopup, setThankYouPopup] = useState(null);
+  const [lastDownloadableBill, setLastDownloadableBill] = useState(null);
+  const lastSettledBillRef = useRef('');
   const [splitBillModalOpen, setSplitBillModalOpen] = useState(false);
   const [splitPeopleInput, setSplitPeopleInput] = useState('2');
   const [splitError, setSplitError] = useState('');
   const [splitResultPopup, setSplitResultPopup] = useState(null);
+
+  const handleSettledBillArrival = (summary, updatedTable = null) => {
+    if (summary) {
+      const key = `${summary.invoiceNumber || ''}_${summary.issuedAt || ''}`;
+      if (lastSettledBillRef.current === key) return;
+      lastSettledBillRef.current = key;
+      setBillingOptionsOpen(false);
+      setRazorpayModalData(null);
+      setSplitBillModalOpen(false);
+      setSplitResultPopup(null);
+      setTipAmount(0);
+      setCustomTipInput('');
+      setLastDownloadableBill(summary);
+      setThankYouPopup(summary);
+    }
+    rotateCustomerTableSession(updatedTable, false);
+    if (summary) {
+      playNotificationChime('order');
+    }
+  };
 
   // Review Modal
   const [reviewOpen, setReviewOpen] = useState(false);
@@ -225,6 +254,9 @@ export default function CustomerOrderPage() {
       if (sessRes.data.tableTpin) {
         syncTableTpinState(sessRes.data.tableTpin, false);
       }
+      if (sessRes.data.settledBillSummary) {
+        handleSettledBillArrival(sessRes.data.settledBillSummary);
+      }
       setError('');
     } catch (err) {
       if (err.response?.status === 402) {
@@ -270,6 +302,9 @@ export default function CustomerOrderPage() {
         }
         if (sessRes.data.tableTpin) {
           syncTableTpinState(sessRes.data.tableTpin, tpinModalOpen);
+        }
+        if (sessRes.data.settledBillSummary) {
+          handleSettledBillArrival(sessRes.data.settledBillSummary);
         }
       } catch {
         // silent background sync
@@ -322,6 +357,10 @@ export default function CustomerOrderPage() {
     };
 
     const onPaymentSuccess = (payload) => {
+      if (payload?.settledBillSummary) {
+        handleSettledBillArrival(payload.settledBillSummary, payload.table || null);
+        return;
+      }
       if (payload?.tableReset) {
         rotateCustomerTableSession(payload.table, true);
         return;
@@ -336,7 +375,19 @@ export default function CustomerOrderPage() {
       }
     };
 
+    const onBillCollected = (payload) => {
+      if (payload?.settledBillSummary) {
+        handleSettledBillArrival(payload.settledBillSummary, payload.table || null);
+      } else if (payload?.tableReset) {
+        rotateCustomerTableSession(payload.table, true);
+      }
+    };
+
     const onTableReset = (payload) => {
+      if (payload?.settledBillSummary) {
+        handleSettledBillArrival(payload.settledBillSummary, payload.table || null);
+        return;
+      }
       rotateCustomerTableSession(payload?.table, true);
     };
 
@@ -366,6 +417,7 @@ export default function CustomerOrderPage() {
     socket.on('request:accepted', onRequestUpdate);
     socket.on('request:updated', onRequestUpdate);
     socket.on('payment:success', onPaymentSuccess);
+    socket.on('bill:collected', onBillCollected);
     socket.on('table:reset', onTableReset);
     socket.on('tpin:sent', onTpinSent);
 
@@ -381,6 +433,7 @@ export default function CustomerOrderPage() {
       socket.off('request:accepted', onRequestUpdate);
       socket.off('request:updated', onRequestUpdate);
       socket.off('payment:success', onPaymentSuccess);
+      socket.off('bill:collected', onBillCollected);
       socket.off('table:reset', onTableReset);
       socket.off('tpin:sent', onTpinSent);
     };
@@ -892,17 +945,38 @@ export default function CustomerOrderPage() {
     }
   };
 
+  const parsedTipAmount = useMemo(() => {
+    const num = Number(tipAmount || 0);
+    return Number.isFinite(num) && num > 0 ? Number(Math.min(100000, num).toFixed(2)) : 0;
+  }, [tipAmount]);
+
+  const activeBillRequest = useMemo(
+    () =>
+      serviceRequests.find(
+        (r) =>
+          r.type === 'bill' &&
+          ['pending', 'escalated', 'accepted', 'in_progress'].includes(r.status)
+      ) || null,
+    [serviceRequests]
+  );
+
   const startOverallRazorpayPayment = async () => {
     if (unpaidSittingOrders.length === 0) return;
     try {
       setPaymentProcessing(true);
       const { data } = await api.post(
         `/public/restaurant/${restaurantSlug}/table/${tableId}/pay/initiate`,
-        { method: 'razorpay' }
+        {
+          method: 'razorpay',
+          tipINR: parsedTipAmount,
+          sessionId,
+        }
       );
+      setBillingOptionsOpen(false);
       setRazorpayModalData({
         mode: 'overall',
         totalAmountINR: data.totalAmountINR,
+        tipINR: data.tipINR || 0,
         title: `Table ${table?.tableNumber} Overall Bill (${data.unpaidCount} order${
           data.unpaidCount > 1 ? 's' : ''
         })`,
@@ -936,6 +1010,7 @@ export default function CustomerOrderPage() {
         razorpayOrderId: rzpOrderId,
         razorpayPaymentId: rzpPayId,
         razorpaySignature: rzpSig,
+        sessionId,
       });
 
       const finalOrder = data.order || data.orders?.[data.orders.length - 1] || null;
@@ -943,6 +1018,16 @@ export default function CustomerOrderPage() {
 
       setRazorpayModalData(null);
       playNotificationChime('order');
+
+      if (data.settledBillSummary) {
+        handleSettledBillArrival(data.settledBillSummary, data.table || null);
+        addToast({
+          title: 'Overall Bill Paid • Thank You!',
+          message: `Paid ${formatINR(data.settledBillSummary.grandTotalINR)}. Download your bill below.`,
+          type: 'success',
+        });
+        return;
+      }
 
       if (finalInvoice) {
         setViewingBill({ order: finalOrder, invoice: finalInvoice });
@@ -1029,36 +1114,48 @@ export default function CustomerOrderPage() {
     }
   };
 
-  const settleOverallCashPayment = async () => {
+  const sendBillRequestToWaiter = async (overrideMethod = null, splitCount = 1) => {
     if (unpaidSittingOrders.length === 0) return;
     try {
-      setPaymentProcessing(true);
+      setSendingBillRequest(true);
+      const chosenMethod = overrideMethod || selectedTablePayMethod || 'cash';
       const { data } = await api.post(
-        `/public/restaurant/${restaurantSlug}/table/${tableId}/pay/initiate`,
-        { method: 'cash' }
+        `/public/restaurant/${restaurantSlug}/table/${tableId}/bill-request`,
+        {
+          sessionId,
+          tipINR: parsedTipAmount,
+          paymentMethod: chosenMethod,
+          splitPeopleCount: splitCount,
+        }
       );
-      const finalOrder = data.orders?.[data.orders.length - 1] || null;
-      const finalInvoice = data.invoices?.[data.invoices.length - 1] || null;
-      if (finalInvoice) {
-        setViewingBill({ order: finalOrder, invoice: finalInvoice });
+      if (data?.request) {
+        setServiceRequests((prev) => {
+          const exists = prev.some((r) => String(r._id) === String(data.request._id));
+          return exists
+            ? prev.map((r) => (String(r._id) === String(data.request._id) ? data.request : r))
+            : [data.request, ...prev];
+        });
       }
-      if (data.tableReset) {
-        rotateCustomerTableSession(data.table, false);
-      }
-      playNotificationChime('order');
+      setBillingOptionsOpen(false);
+      setSplitResultPopup(null);
+      playNotificationChime('default');
+      const finalPayable = Number((overallBillSummary.total + parsedTipAmount).toFixed(2));
       addToast({
-        title: 'Overall Bill Settled • Table Empty & Reset',
-        message: `Total ${formatINR(data.totalAmountINR)} settled via Cash. Table history has been reset.`,
+        title: 'Bill Request Sent to Waiter!',
+        message: `A waiter will arrive shortly to collect ${formatINR(finalPayable)} (${chosenMethod.toUpperCase()}${
+          parsedTipAmount > 0 ? `, incl. ${formatINR(parsedTipAmount)} tip` : ''
+        }).`,
         type: 'success',
+        duration: 7000,
       });
     } catch (err) {
       addToast({
-        title: 'Could not settle overall bill',
-        message: err.response?.data?.message || 'Try again.',
+        title: 'Could not send bill request',
+        message: err.response?.data?.message || 'Please try again.',
         type: 'error',
       });
     } finally {
-      setPaymentProcessing(false);
+      setSendingBillRequest(false);
     }
   };
 
@@ -1076,7 +1173,7 @@ export default function CustomerOrderPage() {
       return;
     }
 
-    const total = Number(overallBillSummary.total || 0);
+    const total = Number((overallBillSummary.total + parsedTipAmount).toFixed(2));
     const totalPaise = Math.round(total * 100);
     const basePaise = Math.floor(totalPaise / count);
     const remainderPaise = totalPaise - basePaise * count;
@@ -1098,6 +1195,7 @@ export default function CustomerOrderPage() {
     setSplitResultPopup({
       peopleCount: count,
       totalAmount: total,
+      tipAmount: parsedTipAmount,
       perPersonAmount: perPersonExact,
       subtotalPerPerson,
       taxesPerPerson,
@@ -1172,6 +1270,7 @@ export default function CustomerOrderPage() {
     <tr><td class="muted">CGST</td><td style="text-align:right">₹${Number(invoice.cgstINR).toFixed(2)}</td></tr>
     <tr><td class="muted">SGST</td><td style="text-align:right">₹${Number(invoice.sgstINR).toFixed(2)}</td></tr>
     <tr><td class="muted">Service Charge</td><td style="text-align:right">₹${Number(invoice.serviceChargeINR).toFixed(2)}</td></tr>
+    ${Number(invoice.tipINR || 0) > 0 ? `<tr><td class="muted">Waiter Tip ❤️</td><td style="text-align:right">₹${Number(invoice.tipINR).toFixed(2)}</td></tr>` : ''}
     <tr class="tot"><td>Grand Total (${String(invoice.paymentMethod).toUpperCase()})</td><td style="text-align:right">₹${Number(invoice.grandTotalINR).toFixed(2)}</td></tr>
   </table>
   <div class="muted" style="text-align:center;">Thank you for dining with us • Powered by TABLEFLOW</div>
@@ -1732,35 +1831,91 @@ export default function CustomerOrderPage() {
                 </div>
 
                 <p className="text-[11px] text-[#e8dcc6]/85">
-                  The same TPIN applies to all orders for Table {table.tableNumber}. Paying the overall bill settles all unpaid orders, empties the table, and resets table history.
+                  The same TPIN applies to all orders for Table {table.tableNumber}. When you are done ordering, click Request Bill to add a waiter tip and choose how to pay.
                 </p>
 
-                <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
+                {activeBillRequest && (
+                  <div className="rounded-xl bg-[#FFFDF8]/15 border border-[#D5A64A]/70 p-3 flex flex-wrap items-center justify-between gap-2 text-xs">
+                    <div>
+                      <p className="font-bold text-[#FFF4DF] flex items-center gap-1.5">
+                        <span className="w-2 h-2 rounded-full bg-[#D5A64A] animate-pulse" />
+                        Bill Request Sent to Waiter •{' '}
+                        {formatINR(
+                          activeBillRequest.billDetails?.totalAmountINR || overallBillSummary.total
+                        )}
+                      </p>
+                      <p className="text-[11px] text-[#e8dcc6]/90 mt-0.5">
+                        Method: {String(activeBillRequest.billDetails?.paymentMethod || 'cash').toUpperCase()}
+                        {Number(activeBillRequest.billDetails?.tipINR || 0) > 0
+                          ? ` • Incl. ${formatINR(activeBillRequest.billDetails.tipINR)} Waiter Tip`
+                          : ''}
+                        {' • '}
+                        {activeBillRequest.status === 'accepted' || activeBillRequest.status === 'in_progress'
+                          ? `Accepted by ${activeBillRequest.assignedWaiterId?.name || 'Waiter'} (arriving to collect)`
+                          : 'Waiting for waiter to collect bill & payment'}
+                      </p>
+                    </div>
+                  </div>
+                )}
+
+                <button
+                  type="button"
+                  onClick={() => setBillingOptionsOpen(true)}
+                  disabled={paymentProcessing || sendingBillRequest}
+                  className="w-full py-3.5 px-5 rounded-xl bg-[#D5A64A] hover:bg-[#c5963a] text-[#35251E] font-bold text-sm inline-flex items-center justify-center gap-2 shadow-sm transition disabled:opacity-60"
+                >
+                  <FiFileText className="w-4 h-4 shrink-0" />
+                  <span>
+                    {activeBillRequest
+                      ? `Bill Requested (${formatINR(
+                          activeBillRequest.billDetails?.totalAmountINR || overallBillSummary.total
+                        )}) • Change Method / Tip`
+                      : `Request Bill • ${formatINR(overallBillSummary.total)}`}
+                  </span>
+                </button>
+              </div>
+            )}
+
+            {sessionOrders.length === 0 && lastDownloadableBill && (
+              <div className="bg-emerald-50 border border-emerald-300 rounded-2xl p-4 flex flex-wrap items-center justify-between gap-3">
+                <div className="min-w-0">
+                  <p className="text-xs font-bold uppercase tracking-wider text-emerald-800">
+                    Last Bill Settled • Thank You!
+                  </p>
+                  <p className="font-serif text-base font-bold text-[#35251E] truncate">
+                    Bill {lastDownloadableBill.invoiceNumber} •{' '}
+                    {formatINR(lastDownloadableBill.grandTotalINR)}
+                  </p>
+                  <p className="text-[11px] text-[#5c4b43]">
+                    {lastDownloadableBill.collectedByName
+                      ? `Collected by ${lastDownloadableBill.collectedByName} • `
+                      : ''}
+                    Method: {String(lastDownloadableBill.paymentMethod || 'cash').toUpperCase()}
+                    {Number(lastDownloadableBill.tipINR || 0) > 0
+                      ? ` • Tip ${formatINR(lastDownloadableBill.tipINR)}`
+                      : ''}
+                  </p>
+                </div>
+                <div className="flex items-center gap-2 shrink-0">
                   <button
                     type="button"
-                    onClick={startOverallRazorpayPayment}
-                    disabled={paymentProcessing}
-                    className="w-full py-3 px-4 rounded-xl bg-[#D5A64A] hover:bg-[#c5963a] text-[#35251E] font-bold text-xs sm:text-sm inline-flex items-center justify-center gap-2 transition disabled:opacity-60"
+                    onClick={() => setThankYouPopup(lastDownloadableBill)}
+                    className="px-3.5 py-2 rounded-xl bg-white border border-emerald-300 text-emerald-900 text-xs font-semibold"
                   >
-                    <FiCreditCard className="w-4 h-4 shrink-0" />
-                    <span className="truncate">Pay Online • {formatINR(overallBillSummary.total)}</span>
+                    Summary
                   </button>
                   <button
                     type="button"
-                    onClick={settleOverallCashPayment}
-                    disabled={paymentProcessing}
-                    className="w-full py-3 px-4 rounded-xl bg-white/15 hover:bg-white/25 text-[#FFFDF8] border border-white/25 font-semibold text-xs sm:text-sm transition disabled:opacity-60"
+                    onClick={() =>
+                      downloadBillReceipt({
+                        order: { orderNumber: (lastDownloadableBill.orderNumbers || []).join(', ') },
+                        invoice: lastDownloadableBill,
+                      })
+                    }
+                    className="px-4 py-2 rounded-xl bg-[#722f37] text-[#e8dcc6] text-xs font-semibold inline-flex items-center gap-1.5 shadow-sm"
                   >
-                    Settle Bill (Cash)
-                  </button>
-                  <button
-                    type="button"
-                    onClick={handleOpenSplitBill}
-                    disabled={paymentProcessing}
-                    className="w-full py-3 px-4 rounded-xl bg-[#FFF4DF]/15 hover:bg-[#FFF4DF]/25 text-[#FFF4DF] border border-[#D5A64A]/60 font-semibold text-xs sm:text-sm inline-flex items-center justify-center gap-2 transition disabled:opacity-60"
-                  >
-                    <FiUsers className="w-4 h-4 shrink-0 text-[#D5A64A]" />
-                    <span>Split Bill</span>
+                    <FiDownload className="w-3.5 h-3.5" />
+                    Download Bill
                   </button>
                 </div>
               </div>
@@ -2009,7 +2164,13 @@ export default function CustomerOrderPage() {
                     <button
                       key={btn.type}
                       disabled={sendingService}
-                      onClick={() => handleServiceRequest(btn.type, btn.label)}
+                      onClick={() => {
+                        if (btn.type === 'bill' && unpaidSittingOrders.length > 0) {
+                          setBillingOptionsOpen(true);
+                          return;
+                        }
+                        handleServiceRequest(btn.type, btn.label);
+                      }}
                       className={`p-3.5 rounded-2xl border text-left transition active:scale-[0.98] relative ${
                         active
                           ? 'bg-[#e8dcc6]/70 border-[#722f37]'
@@ -2819,6 +2980,12 @@ export default function CustomerOrderPage() {
                   <span>Service Charge</span>
                   <span>{formatINR(viewingBill.invoice.serviceChargeINR)}</span>
                 </div>
+                {Number(viewingBill.invoice.tipINR || 0) > 0 && (
+                  <div className="flex justify-between text-[#722f37] font-semibold">
+                    <span>Waiter Tip</span>
+                    <span>{formatINR(viewingBill.invoice.tipINR)}</span>
+                  </div>
+                )}
                 <div className="flex justify-between font-bold text-base text-[#722f37] pt-2 border-t border-[#b7a89a]/40">
                   <span>Grand Total</span>
                   <span>{formatINR(viewingBill.invoice.grandTotalINR)}</span>
@@ -3217,9 +3384,11 @@ export default function CustomerOrderPage() {
 
               <form onSubmit={handleCalculateSplitBill} className="p-5 space-y-4">
                 <div className="flex items-center justify-between px-4 py-3 rounded-xl bg-[#f5efe4] border border-[#b7a89a]/40 text-xs">
-                  <span className="text-[#5c4b43] font-medium">Overall Table Bill</span>
+                  <span className="text-[#5c4b43] font-medium">
+                    Overall Table Bill{parsedTipAmount > 0 ? ' (incl. Tip)' : ''}
+                  </span>
                   <span className="font-bold text-[#722f37] text-base">
-                    {formatINR(overallBillSummary.total)}
+                    {formatINR(overallBillSummary.total + parsedTipAmount)}
                   </span>
                 </div>
 
@@ -3394,13 +3563,12 @@ export default function CustomerOrderPage() {
                   <button
                     type="button"
                     onClick={() => {
-                      setSplitResultPopup(null);
-                      settleOverallCashPayment();
+                      sendBillRequestToWaiter(selectedTablePayMethod || 'cash', splitResultPopup.peopleCount);
                     }}
-                    disabled={paymentProcessing}
+                    disabled={paymentProcessing || sendingBillRequest}
                     className="w-full py-3 rounded-xl bg-[#e8dcc6] hover:bg-[#d9c7a8] text-[#35251E] font-semibold text-xs"
                   >
-                    Settle Cash at Table
+                    {sendingBillRequest ? 'Sending...' : 'Settle Bill with Waiter'}
                   </button>
                 </div>
 
@@ -3423,6 +3591,331 @@ export default function CustomerOrderPage() {
                     Close
                   </button>
                 </div>
+              </div>
+            </motion.div>
+          </motion.div>
+        )}
+      </AnimatePresence>
+
+      {/* Request Bill: Billing Methods & Waiter Tip Modal */}
+      <AnimatePresence>
+        {billingOptionsOpen && unpaidSittingOrders.length > 0 && (
+          <motion.div
+            initial={{ opacity: 0 }}
+            animate={{ opacity: 1 }}
+            exit={{ opacity: 0 }}
+            className="fixed inset-0 z-50 bg-black/55 backdrop-blur-sm flex items-end sm:items-center justify-center p-0 sm:p-4"
+          >
+            <motion.div
+              initial={{ opacity: 0, y: 40, scale: 0.96 }}
+              animate={{ opacity: 1, y: 0, scale: 1 }}
+              exit={{ opacity: 0, y: 32, scale: 0.96 }}
+              transition={{ type: 'spring', stiffness: 330, damping: 26 }}
+              className="w-full sm:max-w-lg bg-[#FFFDF8] rounded-t-3xl sm:rounded-3xl border border-[#b7a89a]/50 shadow-2xl overflow-hidden max-h-[92vh] flex flex-col"
+            >
+              <div className="bg-gradient-to-r from-[#722f37] to-[#592128] px-5 py-4 text-[#e8dcc6] flex items-center justify-between shrink-0">
+                <div className="flex items-center gap-3">
+                  <div className="w-10 h-10 rounded-xl bg-[#e8dcc6]/15 border border-[#e8dcc6]/30 flex items-center justify-center text-[#D5A64A]">
+                    <FiFileText className="w-5 h-5" />
+                  </div>
+                  <div>
+                    <p className="text-[10px] uppercase tracking-[0.18em] text-[#D5A64A] font-bold">
+                      Table {table.tableNumber} • Settle & Pay
+                    </p>
+                    <h3 className="font-display text-lg font-bold text-white">
+                      Choose Billing Method & Waiter Tip
+                    </h3>
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setBillingOptionsOpen(false)}
+                  className="p-2 rounded-xl bg-white/10 hover:bg-white/20 text-[#e8dcc6]"
+                  aria-label="Close billing options"
+                >
+                  <FiX className="w-4 h-4" />
+                </button>
+              </div>
+
+              <div className="p-5 space-y-4 overflow-y-auto">
+                {/* Bill Breakdown */}
+                <div className="rounded-2xl bg-[#fbf8f2] border border-[#b7a89a]/50 p-4 space-y-1.5 text-xs">
+                  <div className="flex justify-between text-[#5c4b43]">
+                    <span>Food Subtotal ({overallBillSummary.count} Order{overallBillSummary.count > 1 ? 's' : ''})</span>
+                    <span>{formatINR(overallBillSummary.subtotal)}</span>
+                  </div>
+                  <div className="flex justify-between text-[#5c4b43]">
+                    <span>GST & Service Charge</span>
+                    <span>{formatINR(overallBillSummary.taxes)}</span>
+                  </div>
+                  {parsedTipAmount > 0 && (
+                    <div className="flex justify-between font-semibold text-[#722f37]">
+                      <span>Tip for Waiter</span>
+                      <span>+ {formatINR(parsedTipAmount)}</span>
+                    </div>
+                  )}
+                  <div className="flex justify-between items-center pt-2 border-t border-[#b7a89a]/40 font-serif font-bold text-base text-[#722f37]">
+                    <span>Total Payable</span>
+                    <span className="text-lg">{formatINR(overallBillSummary.total + parsedTipAmount)}</span>
+                  </div>
+                </div>
+
+                {/* Add Tip for Waiter */}
+                <div className="rounded-2xl bg-[#FFF4DF]/55 border border-[#D5A64A]/60 p-4 space-y-2.5">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-xs font-bold text-[#722f37] inline-flex items-center gap-1.5">
+                      <FiHeart className="w-3.5 h-3.5 text-[#722f37]" />
+                      Add Tip for Waiter
+                    </span>
+                    <span className="text-[11px] font-semibold text-[#8a6116]">
+                      100% goes to your waiter
+                    </span>
+                  </div>
+                  <div className="grid grid-cols-5 gap-1.5">
+                    {[
+                      { label: 'No Tip', val: 0 },
+                      { label: '₹20', val: 20 },
+                      { label: '₹50', val: 50 },
+                      { label: '₹100', val: 100 },
+                      {
+                        label: '10%',
+                        val: Math.max(10, Math.round(overallBillSummary.total * 0.1)),
+                      },
+                    ].map((preset) => {
+                      const active = Number(tipAmount) === Number(preset.val) && customTipInput === '';
+                      return (
+                        <button
+                          key={preset.label}
+                          type="button"
+                          onClick={() => {
+                            setTipAmount(preset.val);
+                            setCustomTipInput('');
+                          }}
+                          className={`py-2 px-1 rounded-xl text-[11px] font-bold border transition ${
+                            active
+                              ? 'bg-[#722f37] text-[#e8dcc6] border-[#722f37]'
+                              : 'bg-white text-[#35251E] border-[#b7a89a]/60 hover:border-[#722f37]'
+                          }`}
+                        >
+                          {preset.label}
+                        </button>
+                      );
+                    })}
+                  </div>
+                  <div className="flex items-center gap-2">
+                    <span className="text-xs font-bold text-[#5c4b43]">Custom Tip (₹):</span>
+                    <input
+                      type="number"
+                      min="0"
+                      max="100000"
+                      value={customTipInput}
+                      onChange={(e) => {
+                        const raw = e.target.value;
+                        setCustomTipInput(raw);
+                        setTipAmount(raw === '' ? 0 : Math.max(0, Number(raw) || 0));
+                      }}
+                      placeholder="Enter custom ₹"
+                      className="flex-1 px-3 py-2 rounded-xl bg-white border border-[#b7a89a]/60 focus:border-[#722f37] text-xs font-semibold focus:outline-none"
+                    />
+                  </div>
+                </div>
+
+                {/* Method 1: Settle Bill with Waiter */}
+                <div className="rounded-2xl border-2 border-[#722f37]/30 bg-white p-4 space-y-3">
+                  <div className="flex items-center justify-between gap-2">
+                    <div>
+                      <p className="text-sm font-bold text-[#722f37]">Settle Bill with Waiter</p>
+                      <p className="text-[11px] text-[#5c4b43]">
+                        Sends bill request to waiter who collects payment & confirms settlement.
+                      </p>
+                    </div>
+                  </div>
+                  <div className="grid grid-cols-3 gap-2">
+                    {[
+                      { id: 'cash', label: 'Cash' },
+                      { id: 'card', label: 'Card POS' },
+                      { id: 'upi', label: 'UPI at Table' },
+                    ].map((m) => (
+                      <button
+                        key={m.id}
+                        type="button"
+                        onClick={() => setSelectedTablePayMethod(m.id)}
+                        className={`py-2 px-2 rounded-xl text-xs font-semibold border transition ${
+                          selectedTablePayMethod === m.id
+                            ? 'bg-[#e8dcc6] text-[#722f37] border-[#722f37] font-bold'
+                            : 'bg-[#fbf8f2] text-[#5c4b43] border-[#b7a89a]/50'
+                        }`}
+                      >
+                        {m.label}
+                      </button>
+                    ))}
+                  </div>
+                  <button
+                    type="button"
+                    disabled={sendingBillRequest || paymentProcessing}
+                    onClick={() => sendBillRequestToWaiter(selectedTablePayMethod, 1)}
+                    className="w-full py-3 rounded-xl bg-[#722f37] hover:bg-[#592128] text-[#e8dcc6] text-xs sm:text-sm font-bold inline-flex items-center justify-center gap-2 shadow-wine disabled:opacity-60"
+                  >
+                    <FiSend className="w-4 h-4" />
+                    {sendingBillRequest
+                      ? 'Sending Bill Request...'
+                      : `Settle Bill (${selectedTablePayMethod.toUpperCase()}) • ${formatINR(
+                          overallBillSummary.total + parsedTipAmount
+                        )}`}
+                  </button>
+                </div>
+
+                {/* Method 2 & 3: Pay Online or Split Bill */}
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                  <button
+                    type="button"
+                    disabled={paymentProcessing || sendingBillRequest}
+                    onClick={startOverallRazorpayPayment}
+                    className="w-full py-3 px-4 rounded-xl bg-[#D5A64A] hover:bg-[#c5963a] text-[#35251E] font-bold text-xs inline-flex items-center justify-center gap-2 transition disabled:opacity-60"
+                  >
+                    <FiCreditCard className="w-4 h-4 shrink-0" />
+                    <span>Pay Online • {formatINR(overallBillSummary.total + parsedTipAmount)}</span>
+                  </button>
+                  <button
+                    type="button"
+                    disabled={paymentProcessing || sendingBillRequest}
+                    onClick={() => {
+                      setBillingOptionsOpen(false);
+                      handleOpenSplitBill();
+                    }}
+                    className="w-full py-3 px-4 rounded-xl bg-[#e8dcc6] hover:bg-[#d9c7a8] text-[#35251E] font-bold text-xs inline-flex items-center justify-center gap-2 transition disabled:opacity-60"
+                  >
+                    <FiUsers className="w-4 h-4 shrink-0 text-[#722f37]" />
+                    <span>Split Bill</span>
+                  </button>
+                </div>
+              </div>
+            </motion.div>
+          </motion.div>
+        )}
+      </AnimatePresence>
+
+      {/* Animated Thank You Popup After Waiter Collects / Settles Bill */}
+      <AnimatePresence>
+        {thankYouPopup && (
+          <motion.div
+            initial={{ opacity: 0 }}
+            animate={{ opacity: 1 }}
+            exit={{ opacity: 0 }}
+            className="fixed inset-0 z-[75] bg-black/65 backdrop-blur-sm flex items-center justify-center p-4"
+          >
+            <motion.div
+              initial={{ opacity: 0, scale: 0.84, y: 24 }}
+              animate={{ opacity: 1, scale: 1, y: 0 }}
+              exit={{ opacity: 0, scale: 0.9, y: 16 }}
+              transition={{ type: 'spring', stiffness: 360, damping: 24 }}
+              className="w-full max-w-md bg-[#FFFDF8] rounded-3xl border-2 border-[#D5A64A] shadow-2xl overflow-hidden"
+            >
+              <div className="bg-gradient-to-br from-[#722f37] to-[#592128] px-6 py-6 text-center text-[#e8dcc6]">
+                <motion.div
+                  initial={{ scale: 0.5, rotate: -15 }}
+                  animate={{ scale: [0.8, 1.12, 1], rotate: 0 }}
+                  transition={{ duration: 0.55 }}
+                  className="w-16 h-16 mx-auto rounded-2xl bg-[#D5A64A] text-[#35251E] flex items-center justify-center shadow-lg"
+                >
+                  <FiCheckCircle className="w-9 h-9" />
+                </motion.div>
+                <p className="text-[11px] uppercase tracking-[0.22em] text-[#D5A64A] font-bold mt-3">
+                  Bill Collected & Settled
+                </p>
+                <h3 className="font-display text-2xl font-bold text-white mt-1">
+                  Thank You for Dining With Us!
+                </h3>
+                <p className="text-xs text-[#e8dcc6]/85 mt-1">
+                  {restaurant?.name} • Table {thankYouPopup.tableNumber || table?.tableNumber}
+                </p>
+              </div>
+
+              <div className="p-5 space-y-4">
+                <div className="rounded-2xl bg-[#fbf8f2] border border-[#b7a89a]/50 p-4 space-y-1.5 text-xs">
+                  <div className="flex justify-between text-[#5c4b43]">
+                    <span>Bill No</span>
+                    <span className="font-mono font-bold text-[#35251E]">{thankYouPopup.invoiceNumber}</span>
+                  </div>
+                  {thankYouPopup.collectedByName && (
+                    <div className="flex justify-between text-[#5c4b43]">
+                      <span>Collected By</span>
+                      <span className="font-semibold text-[#35251E]">{thankYouPopup.collectedByName}</span>
+                    </div>
+                  )}
+                  <div className="flex justify-between text-[#5c4b43]">
+                    <span>Payment Method</span>
+                    <span className="font-semibold uppercase text-[#35251E]">
+                      {thankYouPopup.paymentMethod || 'cash'}
+                    </span>
+                  </div>
+                  <div className="flex justify-between text-[#5c4b43]">
+                    <span>Food Subtotal</span>
+                    <span>{formatINR(thankYouPopup.subtotalINR)}</span>
+                  </div>
+                  <div className="flex justify-between text-[#5c4b43]">
+                    <span>GST & Service Charge</span>
+                    <span>
+                      {formatINR(
+                        Number(thankYouPopup.cgstINR || 0) +
+                          Number(thankYouPopup.sgstINR || 0) +
+                          Number(thankYouPopup.serviceChargeINR || 0)
+                      )}
+                    </span>
+                  </div>
+                  {Number(thankYouPopup.tipINR || 0) > 0 && (
+                    <div className="flex justify-between font-semibold text-[#722f37]">
+                      <span>Waiter Tip</span>
+                      <span>{formatINR(thankYouPopup.tipINR)}</span>
+                    </div>
+                  )}
+                  <div className="flex justify-between font-serif font-bold text-base text-[#722f37] pt-2 border-t border-[#b7a89a]/40">
+                    <span>Total Paid</span>
+                    <span>{formatINR(thankYouPopup.grandTotalINR)}</span>
+                  </div>
+                </div>
+
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                  <button
+                    type="button"
+                    onClick={() =>
+                      downloadBillReceipt({
+                        order: { orderNumber: (thankYouPopup.orderNumbers || []).join(', ') },
+                        invoice: thankYouPopup,
+                      })
+                    }
+                    className="w-full py-3 px-4 rounded-xl bg-[#722f37] hover:bg-[#592128] text-[#e8dcc6] text-xs font-bold inline-flex items-center justify-center gap-2 shadow-wine"
+                  >
+                    <FiDownload className="w-4 h-4" />
+                    Download Bill
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const billCopy = thankYouPopup;
+                      setThankYouPopup(null);
+                      setViewingBill({
+                        order: { orderNumber: (billCopy.orderNumbers || []).join(', ') },
+                        invoice: billCopy,
+                      });
+                    }}
+                    className="w-full py-3 px-4 rounded-xl bg-[#e8dcc6] hover:bg-[#d9c7a8] text-[#35251E] text-xs font-bold inline-flex items-center justify-center gap-2"
+                  >
+                    <FiFileText className="w-4 h-4 text-[#722f37]" />
+                    View Full Bill
+                  </button>
+                </div>
+
+                <button
+                  type="button"
+                  onClick={() => {
+                    setThankYouPopup(null);
+                    setActiveTab('menu');
+                  }}
+                  className="w-full py-2.5 rounded-xl border border-[#b7a89a]/60 text-xs font-semibold text-[#5c4b43] hover:bg-[#e8dcc6]/35"
+                >
+                  Done • Visit Again Soon!
+                </button>
               </div>
             </motion.div>
           </motion.div>

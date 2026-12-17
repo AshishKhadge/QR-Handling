@@ -88,6 +88,22 @@ const serviceRequestSchema = new mongoose.Schema(
       type: String,
       default: '',
     },
+    billDetails: {
+      paymentMethod: { type: String, default: 'cash' },
+      subtotalINR: { type: Number, default: 0 },
+      taxesINR: { type: Number, default: 0 },
+      tipINR: { type: Number, default: 0 },
+      totalAmountINR: { type: Number, default: 0 },
+      splitPeopleCount: { type: Number, default: 1 },
+      orderIds: [{ type: mongoose.Schema.Types.ObjectId, ref: 'Order' }],
+      collectedByWaiterId: {
+        type: mongoose.Schema.Types.ObjectId,
+        ref: 'User',
+        default: null,
+      },
+      collectedByWaiterName: { type: String, default: '' },
+      collectedAt: { type: Date, default: null },
+    },
   },
   { timestamps: true }
 );

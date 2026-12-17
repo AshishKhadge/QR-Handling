@@ -25,7 +25,12 @@ export const getTableSittingOrderFilter = (restaurantId, table) => {
  * Once zero unpaid orders remain, marks the table empty (available), resets its TPIN,
  * completes open table service requests, records sessionResetAt, and broadcasts updates.
  */
-export const resetTableAfterOverallPayment = async ({ restaurantId, tableId }) => {
+export const resetTableAfterOverallPayment = async ({
+  restaurantId,
+  tableId,
+  settledSessionId = '',
+  settledBill = null,
+}) => {
   const table = await Table.findOne({ _id: tableId, restaurantId });
   if (!table) {
     return { table: null, tableReset: false, remainingUnpaid: 0 };
@@ -81,6 +86,10 @@ export const resetTableAfterOverallPayment = async ({ restaurantId, tableId }) =
   table.tpinRequestedAt = null;
   table.tpinSentAt = null;
   table.tpinExpiresAt = null;
+  if (settledBill) {
+    table.lastSettledSessionId = settledSessionId || table.lastSettledSessionId || '';
+    table.lastSettledBill = settledBill;
+  }
   await table.save();
 
   const populatedTable = await Table.findById(table._id)
@@ -93,6 +102,7 @@ export const resetTableAfterOverallPayment = async ({ restaurantId, tableId }) =
     tableNumber: table.tableNumber,
     tableReset: true,
     sessionResetAt: now,
+    settledBillSummary: settledBill || null,
   };
 
   emitToRoom(`restaurant:${restaurantId}:receptionist`, 'table:updated', resetPayload);

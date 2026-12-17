@@ -2,6 +2,7 @@ import express from 'express';
 import {
   acceptServiceRequest,
   assignWaiterToRequest,
+  collectBillAndSettle,
   generateOrSendTableTpin,
   getReceptionistDashboardData,
   getWaiterAttendanceReport,
@@ -41,6 +42,11 @@ router.post(
   '/:requestId/accept',
   authorize('waiter', 'receptionist', 'restaurant_owner', 'manager'),
   acceptServiceRequest
+);
+router.post(
+  '/:requestId/collect-bill',
+  authorize('waiter', 'receptionist', 'restaurant_owner', 'manager'),
+  collectBillAndSettle
 );
 router.patch(
   '/:requestId/status',

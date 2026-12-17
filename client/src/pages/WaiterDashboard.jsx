@@ -7,6 +7,8 @@ import {
   FiCheck,
   FiCheckCircle,
   FiClock,
+  FiCreditCard,
+  FiFileText,
   FiKey,
   FiLock,
   FiPlay,
@@ -51,6 +53,7 @@ export default function WaiterDashboard() {
   const [liveCallAlert, setLiveCallAlert] = useState(null);
   const [acceptingOrderId, setAcceptingOrderId] = useState(null);
   const [servingOrderId, setServingOrderId] = useState(null);
+  const [collectingBillReqId, setCollectingBillReqId] = useState(null);
 
   // Waiter 6-Hour Attendance OTP Verification
   const [attendance, setAttendance] = useState(() => user?.attendance || null);
@@ -574,6 +577,44 @@ export default function WaiterDashboard() {
     }
   };
 
+  const handleCollectBill = async (requestId) => {
+    try {
+      setCollectingBillReqId(requestId);
+      const { data } = await api.post(`/service-requests/${requestId}/collect-bill`, {});
+      if (data?.request) {
+        setRequests((prev) => prev.map((r) => (r._id === requestId ? data.request : r)));
+      }
+      setLiveCallAlert((cur) => (cur && String(cur._id) === String(requestId) ? null : cur));
+      if (data?.table?._id) {
+        setAllTables((prev) =>
+          prev.map((t) => (String(t._id) === String(data.table._id) ? { ...t, ...data.table } : t))
+        );
+      }
+      const targetTableId = data?.table?._id || data?.request?.tableId;
+      if (targetTableId) {
+        setActiveOrders((prev) => prev.filter((o) => String(o.tableId) !== String(targetTableId)));
+      }
+      addToast({
+        title: `Bill Collected • Table ${data.request?.tableNumber || ''}`,
+        message: `Settled ${formatINR(
+          data.settledBillSummary?.grandTotalINR || 0
+        )}. Customer received thank you popup & downloadable bill.`,
+        type: 'success',
+      });
+    } catch (err) {
+      if (err.response?.status === 409) {
+        loadData();
+      }
+      addToast({
+        title: 'Could not mark bill collected',
+        message: err.response?.data?.message || 'Try again.',
+        type: 'error',
+      });
+    } finally {
+      setCollectingBillReqId(null);
+    }
+  };
+
   const toggleAvailability = async () => {
     try {
       const { data } = await api.patch('/service-requests/waiter/availability', {
@@ -758,13 +799,36 @@ export default function WaiterDashboard() {
               </div>
             </div>
             <div className="flex items-center gap-2 shrink-0">
-              <button
-                type="button"
-                onClick={() => acceptRequest(liveCallAlert._id)}
-                className="px-4 py-2 rounded-xl bg-[#D5A64A] hover:bg-[#c5963a] text-[#35251E] text-xs font-bold inline-flex items-center gap-1.5"
-              >
-                <FiCheck className="w-4 h-4" /> Accept Call
-              </button>
+              {liveCallAlert.type === 'bill' ? (
+                <>
+                  {['pending', 'escalated'].includes(liveCallAlert.status) && (
+                    <button
+                      type="button"
+                      onClick={() => acceptRequest(liveCallAlert._id)}
+                      className="px-3.5 py-2 rounded-xl bg-white/15 hover:bg-white/25 text-[#FFFDF8] text-xs font-bold inline-flex items-center gap-1.5"
+                    >
+                      <FiCheck className="w-4 h-4" /> Accept
+                    </button>
+                  )}
+                  <button
+                    type="button"
+                    disabled={collectingBillReqId === liveCallAlert._id}
+                    onClick={() => handleCollectBill(liveCallAlert._id)}
+                    className="px-4 py-2 rounded-xl bg-[#D5A64A] hover:bg-[#c5963a] text-[#35251E] text-xs font-bold inline-flex items-center gap-1.5 disabled:opacity-60"
+                  >
+                    <FiCheckCircle className="w-4 h-4" />
+                    {collectingBillReqId === liveCallAlert._id ? 'Settling...' : 'Bill Collected'}
+                  </button>
+                </>
+              ) : (
+                <button
+                  type="button"
+                  onClick={() => acceptRequest(liveCallAlert._id)}
+                  className="px-4 py-2 rounded-xl bg-[#D5A64A] hover:bg-[#c5963a] text-[#35251E] text-xs font-bold inline-flex items-center gap-1.5"
+                >
+                  <FiCheck className="w-4 h-4" /> Accept Call
+                </button>
+              )}
               <button
                 type="button"
                 onClick={() => setLiveCallAlert(null)}
@@ -977,6 +1041,29 @@ export default function WaiterDashboard() {
                           </div>
                         )}
 
+                        {reqItem.type === 'bill' && reqItem.billDetails && (
+                          <div className="mt-3 p-3 rounded-xl bg-[#FFF4DF]/65 border border-[#D5A64A]/70 space-y-1.5 text-xs">
+                            <div className="flex items-center justify-between gap-2">
+                              <span className="font-bold text-[#722f37] inline-flex items-center gap-1.5">
+                                <FiCreditCard className="w-3.5 h-3.5" />
+                                Bill Collection ({String(reqItem.billDetails.paymentMethod || 'cash').toUpperCase()})
+                              </span>
+                              <span className="font-serif font-extrabold text-sm text-[#722f37]">
+                                {formatINR(reqItem.billDetails.totalAmountINR)}
+                              </span>
+                            </div>
+                            <div className="flex flex-wrap items-center gap-x-3 gap-y-0.5 text-[11px] text-[#5c4b43]">
+                              <span>Subtotal: {formatINR(reqItem.billDetails.subtotalINR)}</span>
+                              <span>Taxes & Service: {formatINR(reqItem.billDetails.taxesINR)}</span>
+                              {Number(reqItem.billDetails.tipINR || 0) > 0 && (
+                                <span className="font-bold text-emerald-800">
+                                  Waiter Tip: + {formatINR(reqItem.billDetails.tipINR)}
+                                </span>
+                              )}
+                            </div>
+                          </div>
+                        )}
+
                         <div className="flex flex-wrap gap-2 mt-4">
                           {['pending', 'escalated'].includes(reqItem.status) && (
                             <>
@@ -986,6 +1073,23 @@ export default function WaiterDashboard() {
                               >
                                 <FiCheck className="w-3.5 h-3.5" /> Accept Request
                               </button>
+                              {reqItem.type === 'bill' && (
+                                <button
+                                  type="button"
+                                  disabled={collectingBillReqId === reqItem._id}
+                                  onClick={() => handleCollectBill(reqItem._id)}
+                                  className="px-4 py-2 rounded-xl bg-emerald-700 hover:bg-emerald-800 text-white text-xs font-bold inline-flex items-center gap-1.5 disabled:opacity-60"
+                                >
+                                  <FiCheckCircle className="w-3.5 h-3.5" />
+                                  {collectingBillReqId === reqItem._id
+                                    ? 'Settling Bill...'
+                                    : `Bill Collected${
+                                        reqItem.billDetails?.totalAmountINR
+                                          ? ` • ${formatINR(reqItem.billDetails.totalAmountINR)}`
+                                          : ''
+                                      }`}
+                                </button>
+                              )}
                               <button
                                 onClick={() => updateReqStatus(reqItem._id, 'rejected')}
                                 className="px-4 py-2 rounded-xl bg-[#e8dcc6] text-[#35251E] text-xs font-semibold inline-flex items-center gap-1.5"
@@ -994,7 +1098,7 @@ export default function WaiterDashboard() {
                               </button>
                             </>
                           )}
-                          {reqItem.status === 'accepted' && (
+                          {reqItem.status === 'accepted' && reqItem.type !== 'bill' && (
                             <button
                               onClick={() => updateReqStatus(reqItem._id, 'in_progress')}
                               className="px-4 py-2 rounded-xl bg-sky-700 text-white text-xs font-semibold inline-flex items-center gap-1.5"
@@ -1002,14 +1106,40 @@ export default function WaiterDashboard() {
                               <FiPlay className="w-3.5 h-3.5" /> Mark In Progress
                             </button>
                           )}
-                          {['accepted', 'in_progress'].includes(reqItem.status) && (
-                            <button
-                              onClick={() => updateReqStatus(reqItem._id, 'completed')}
-                              className="px-4 py-2 rounded-xl bg-emerald-700 text-white text-xs font-semibold inline-flex items-center gap-1.5"
-                            >
-                              <FiCheckCircle className="w-3.5 h-3.5" /> Mark Completed
-                            </button>
-                          )}
+                          {['accepted', 'in_progress'].includes(reqItem.status) &&
+                            (reqItem.type === 'bill' ? (
+                              <button
+                                type="button"
+                                disabled={
+                                  collectingBillReqId === reqItem._id ||
+                                  (reqItem.assignedWaiterId &&
+                                    String(
+                                      reqItem.assignedWaiterId._id || reqItem.assignedWaiterId
+                                    ) !== String(user?._id))
+                                }
+                                onClick={() => handleCollectBill(reqItem._id)}
+                                className="px-4 py-2.5 rounded-xl bg-emerald-700 hover:bg-emerald-800 text-white text-xs font-bold inline-flex items-center gap-1.5 disabled:opacity-55"
+                              >
+                                <FiCheckCircle className="w-4 h-4" />
+                                {collectingBillReqId === reqItem._id
+                                  ? 'Settling Bill...'
+                                  : reqItem.assignedWaiterId &&
+                                    String(
+                                      reqItem.assignedWaiterId._id || reqItem.assignedWaiterId
+                                    ) !== String(user?._id)
+                                  ? `Accepted by ${reqItem.assignedWaiterId?.name || 'Waiter'}`
+                                  : `Bill Collected • Settle ${formatINR(
+                                      reqItem.billDetails?.totalAmountINR || 0
+                                    )}`}
+                              </button>
+                            ) : (
+                              <button
+                                onClick={() => updateReqStatus(reqItem._id, 'completed')}
+                                className="px-4 py-2 rounded-xl bg-emerald-700 text-white text-xs font-semibold inline-flex items-center gap-1.5"
+                              >
+                                <FiCheckCircle className="w-3.5 h-3.5" /> Mark Completed
+                              </button>
+                            ))}
                         </div>
                       </motion.div>
                     );

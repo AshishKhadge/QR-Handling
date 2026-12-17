@@ -69,6 +69,11 @@ const orderSchema = new mongoose.Schema(
       default: 0,
       min: 0,
     },
+    tipINR: {
+      type: Number,
+      default: 0,
+      min: 0,
+    },
     totalAmountINR: {
       type: Number,
       required: true,

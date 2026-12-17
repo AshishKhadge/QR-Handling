@@ -88,6 +88,14 @@ const tableSchema = new mongoose.Schema(
       type: Date,
       default: null,
     },
+    lastSettledSessionId: {
+      type: String,
+      default: '',
+    },
+    lastSettledBill: {
+      type: mongoose.Schema.Types.Mixed,
+      default: null,
+    },
     isActive: {
       type: Boolean,
       default: true,

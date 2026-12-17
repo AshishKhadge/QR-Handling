@@ -52,6 +52,7 @@ const invoiceSchema = new mongoose.Schema(
     sgstINR: { type: Number, default: 0 },
     serviceChargeINR: { type: Number, default: 0 },
     discountINR: { type: Number, default: 0 },
+    tipINR: { type: Number, default: 0 },
     grandTotalINR: { type: Number, required: true },
     paymentMethod: { type: String, default: 'razorpay' },
     status: {

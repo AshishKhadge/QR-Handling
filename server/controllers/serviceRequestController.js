@@ -4,10 +4,17 @@ import User from '../models/User.js';
 import Table from '../models/Table.js';
 import StaffAssignment from '../models/StaffAssignment.js';
 import Order from '../models/Order.js';
+import Payment from '../models/Payment.js';
+import Restaurant from '../models/Restaurant.js';
 import WaiterAttendance from '../models/WaiterAttendance.js';
 import { ApiError, asyncHandler } from '../middleware/errorHandler.js';
 import { clearRequestEscalationTimer, sweepOverdueRequests } from '../services/escalationService.js';
 import { dispatchNotification } from '../services/notificationService.js';
+import { buildConsolidatedBillSummary, createInvoiceForOrder } from '../services/invoiceService.js';
+import {
+  getTableSittingOrderFilter,
+  resetTableAfterOverallPayment,
+} from '../services/tableSessionService.js';
 import {
   ATTENDANCE_VALIDITY_MS,
   buildWaiterAttendanceClientView,
@@ -626,5 +633,182 @@ export const getWaiterAttendanceReport = asyncHandler(async (req, res) => {
     },
     waiterSummaries,
     logs,
+  });
+});
+
+export const collectBillAndSettle = asyncHandler(async (req, res) => {
+  const { requestId } = req.params;
+  const { tipINR: tipOverride, paymentMethod: methodOverride } = req.body || {};
+
+  const reqDoc = await ServiceRequest.findOne({
+    _id: requestId,
+    restaurantId: req.tenantId,
+  });
+  if (!reqDoc) throw new ApiError(404, 'Bill collection request not found');
+
+  if (reqDoc.status === 'completed') {
+    throw new ApiError(409, 'This bill has already been collected and settled.');
+  }
+
+  if (
+    reqDoc.assignedWaiterId &&
+    req.user.role === 'waiter' &&
+    String(reqDoc.assignedWaiterId) !== String(req.user._id)
+  ) {
+    throw new ApiError(403, 'This bill collection request is already claimed by another waiter.');
+  }
+
+  const [restaurant, table] = await Promise.all([
+    Restaurant.findById(req.tenantId),
+    Table.findOne({ _id: reqDoc.tableId, restaurantId: req.tenantId }),
+  ]);
+  if (!table) throw new ApiError(404, 'Table not found');
+
+  clearRequestEscalationTimer(reqDoc._id);
+
+  const sittingFilter = getTableSittingOrderFilter(req.tenantId, table);
+  const unpaidOrders = await Order.find({
+    ...sittingFilter,
+    paymentStatus: { $ne: 'paid' },
+  }).sort({ createdAt: 1 });
+
+  const now = new Date();
+  const rawTip =
+    tipOverride !== undefined ? Number(tipOverride) : Number(reqDoc.billDetails?.tipINR || 0);
+  const cleanTipINR =
+    Number.isFinite(rawTip) && rawTip > 0
+      ? Number(Math.min(100000, rawTip).toFixed(2))
+      : 0;
+  const rawMethod = String(
+    methodOverride || reqDoc.billDetails?.paymentMethod || 'cash'
+  ).toLowerCase();
+  const cleanMethod = ['cash', 'card', 'upi'].includes(rawMethod) ? rawMethod : 'cash';
+  const storedPaymentMethod = cleanMethod === 'cash' || cleanMethod === 'card' || cleanMethod === 'upi' ? cleanMethod : 'cash';
+
+  const batchReceipt = `rcpt_w_${table.tableNumber}_${Date.now().toString(36)}`;
+  const settledOrders = [];
+  const invoices = [];
+
+  for (let idx = 0; idx < unpaidOrders.length; idx += 1) {
+    const ord = unpaidOrders[idx];
+    const ordTip = idx === unpaidOrders.length - 1 ? cleanTipINR : 0;
+    const payment = await Payment.create({
+      restaurantId: req.tenantId,
+      branchId: ord.branchId || table.branchId || null,
+      orderId: ord._id,
+      tableId: table._id,
+      tableNumber: table.tableNumber,
+      paymentCategory: 'order',
+      amountINR: Number((Number(ord.totalAmountINR || 0) + ordTip).toFixed(2)),
+      tipINR: ordTip,
+      method: storedPaymentMethod,
+      status: 'captured',
+      receipt: `${batchReceipt}_${ord.orderNumber}`,
+      paidAt: now,
+    });
+    ord.tipINR = ordTip;
+    ord.paymentStatus = 'paid';
+    ord.paymentMethod = cleanMethod === 'upi' ? 'upi' : 'cash';
+    await ord.save();
+    settledOrders.push(ord);
+    const inv = await createInvoiceForOrder({ order: ord, payment });
+    invoices.push(inv);
+  }
+
+  const settledBillSummary = buildConsolidatedBillSummary({
+    restaurant,
+    table,
+    settledOrders,
+    invoices,
+    tipINR: cleanTipINR,
+    paymentMethod: cleanMethod,
+    collectedByName: req.user.name,
+    settledAt: now,
+  });
+
+  reqDoc.status = 'completed';
+  reqDoc.completedAt = now;
+  if (!reqDoc.acceptedAt) reqDoc.acceptedAt = now;
+  reqDoc.assignedWaiterId = reqDoc.assignedWaiterId || req.user._id;
+  reqDoc.billDetails = {
+    ...(reqDoc.billDetails?.toObject ? reqDoc.billDetails.toObject() : reqDoc.billDetails || {}),
+    paymentMethod: cleanMethod,
+    subtotalINR: settledBillSummary.subtotalINR,
+    taxesINR: Number(
+      ((settledBillSummary.cgstINR || 0) + (settledBillSummary.sgstINR || 0) + (settledBillSummary.serviceChargeINR || 0)).toFixed(2)
+    ),
+    tipINR: cleanTipINR,
+    totalAmountINR: settledBillSummary.grandTotalINR,
+    collectedByWaiterId: req.user._id,
+    collectedByWaiterName: req.user.name,
+    collectedAt: now,
+  };
+  await reqDoc.save();
+
+  const targetSessionId =
+    reqDoc.sessionId || settledOrders[0]?.sessionId || table.currentSessionId || '';
+
+  const resetResult = await resetTableAfterOverallPayment({
+    restaurantId: req.tenantId,
+    tableId: table._id,
+    settledSessionId: targetSessionId,
+    settledBill: settledBillSummary,
+  });
+
+  const populatedReq = await ServiceRequest.findById(reqDoc._id).populate(
+    'assignedWaiterId',
+    'name email isAvailable'
+  );
+
+  const reqPayload = {
+    request: populatedReq,
+    requestId: populatedReq._id,
+    tableId: populatedReq.tableId,
+    tableNumber: populatedReq.tableNumber,
+  };
+
+  const billPayload = {
+    order: settledOrders[settledOrders.length - 1] || null,
+    orders: settledOrders,
+    invoice: invoices[invoices.length - 1] || null,
+    invoices,
+    settledBillSummary,
+    collectedByName: req.user.name,
+    table: resetResult.table,
+    tableReset: resetResult.tableReset,
+    request: populatedReq,
+  };
+
+  await dispatchNotification({
+    restaurantId: req.tenantId,
+    branchId: table.branchId,
+    recipientRole: 'receptionist',
+    tableId: table._id,
+    tableNumber: table.tableNumber,
+    type: 'payment_success',
+    title: `Bill Collected • Table ${table.tableNumber}`,
+    message: `${req.user.name} collected ₹${settledBillSummary.grandTotalINR.toFixed(2)} (${cleanMethod.toUpperCase()}${cleanTipINR > 0 ? `, incl. ₹${cleanTipINR} tip` : ''}).`,
+    payload: billPayload,
+    eventKey: `bill_collected:${reqDoc._id}`,
+    socketEvent: 'payment:success',
+  });
+
+  emitToRoom(`restaurant:${req.tenantId}:waiter`, 'request:updated', reqPayload);
+  emitToRoom(`restaurant:${req.tenantId}:waiter`, 'payment:success', billPayload);
+  emitToRoom(`restaurant:${req.tenantId}:receptionist`, 'request:updated', reqPayload);
+  emitToRoom(`restaurant:${req.tenantId}:owner`, 'request:updated', reqPayload);
+  emitToRoom(`restaurant:${req.tenantId}:owner`, 'payment:success', billPayload);
+  emitToRoom(`table:${req.tenantId}:${table._id}`, 'request:updated', reqPayload);
+  emitToRoom(`table:${req.tenantId}:${table._id}`, 'payment:success', billPayload);
+  emitToRoom(`table:${req.tenantId}:${table._id}`, 'bill:collected', billPayload);
+
+  res.json({
+    success: true,
+    request: populatedReq,
+    orders: settledOrders,
+    invoices,
+    settledBillSummary,
+    table: resetResult.table,
+    tableReset: resetResult.tableReset,
   });
 });

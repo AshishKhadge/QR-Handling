@@ -17,7 +17,7 @@ import { ApiError, asyncHandler } from '../middleware/errorHandler.js';
 import { dispatchNotification } from '../services/notificationService.js';
 import { scheduleRequestEscalation } from '../services/escalationService.js';
 import { createRazorpayOrder, verifyRazorpaySignature } from '../config/razorpay.js';
-import { createInvoiceForOrder } from '../services/invoiceService.js';
+import { buildConsolidatedBillSummary, createInvoiceForOrder } from '../services/invoiceService.js';
 import { emitToRoom } from '../sockets/index.js';
 import { evaluateSubscriptionAccess } from '../utils/subscriptionGuard.js';
 import {
@@ -206,6 +206,11 @@ export const getTableSessionOrdersAndRequests = asyncHandler(async (req, res) =>
     Boolean(table.tpinCode) &&
     (!table.tpinExpiresAt || new Date(table.tpinExpiresAt) > new Date());
 
+  const settledBillSummary =
+    sessionId && table.lastSettledSessionId === sessionId && table.lastSettledBill
+      ? table.lastSettledBill
+      : null;
+
   res.json({
     success: true,
     orders,
@@ -213,6 +218,7 @@ export const getTableSessionOrdersAndRequests = asyncHandler(async (req, res) =>
     invoices,
     tableStatus: table.status,
     sessionResetAt: table.sessionResetAt || null,
+    settledBillSummary,
     tableTpin: {
       status: table.tpinStatus || 'none',
       code: isTpinActive ? table.tpinCode : '',
@@ -803,9 +809,160 @@ export const verifyOrderPayment = asyncHandler(async (req, res) => {
   });
 });
 
+export const submitBillSettlementRequest = asyncHandler(async (req, res) => {
+  const { restaurantSlug, tableId } = req.params;
+  const {
+    sessionId = '',
+    tipINR = 0,
+    paymentMethod = 'cash',
+    splitPeopleCount = 1,
+    details = '',
+  } = req.body || {};
+
+  const restaurant = await Restaurant.findOne({ slug: restaurantSlug.toLowerCase() });
+  if (!restaurant) throw new ApiError(404, 'Restaurant not found');
+  if (restaurant.status === 'suspended') throw new ApiError(403, 'Restaurant is suspended');
+  await assertCustomerSubscriptionActive(restaurant);
+
+  const table = /^\d+$/.test(tableId)
+    ? await Table.findOne({ restaurantId: restaurant._id, tableNumber: Number(tableId) })
+    : await Table.findOne({ _id: tableId, restaurantId: restaurant._id });
+  if (!table) throw new ApiError(404, 'Table not found');
+
+  const sittingFilter = getTableSittingOrderFilter(restaurant._id, table);
+  const unpaidOrders = await Order.find({
+    ...sittingFilter,
+    paymentStatus: { $ne: 'paid' },
+  }).sort({ createdAt: 1 });
+
+  if (!unpaidOrders.length) {
+    throw new ApiError(400, 'No unpaid orders remain for this table');
+  }
+
+  const subtotalINR = Number(
+    unpaidOrders.reduce((sum, o) => sum + Number(o.subtotalINR || 0), 0).toFixed(2)
+  );
+  const taxesINR = Number(
+    unpaidOrders
+      .reduce((sum, o) => sum + Number(o.taxAmountINR || 0) + Number(o.serviceChargeINR || 0), 0)
+      .toFixed(2)
+  );
+  const foodTotalINR = Number(
+    unpaidOrders.reduce((sum, o) => sum + Number(o.totalAmountINR || 0), 0).toFixed(2)
+  );
+  const parsedTip = Number(tipINR || 0);
+  const cleanTipINR =
+    Number.isFinite(parsedTip) && parsedTip > 0
+      ? Number(Math.min(100000, parsedTip).toFixed(2))
+      : 0;
+  const totalAmountINR = Number((foodTotalINR + cleanTipINR).toFixed(2));
+  const cleanSplit = Math.max(1, Math.min(50, Number(splitPeopleCount) || 1));
+  const cleanMethod = ['cash', 'card', 'upi'].includes(String(paymentMethod).toLowerCase())
+    ? String(paymentMethod).toLowerCase()
+    : 'cash';
+
+  const billDetails = {
+    paymentMethod: cleanMethod,
+    subtotalINR,
+    taxesINR,
+    tipINR: cleanTipINR,
+    totalAmountINR,
+    splitPeopleCount: cleanSplit,
+    orderIds: unpaidOrders.map((o) => o._id),
+  };
+
+  const billSummaryText =
+    details ||
+    `Collect ${cleanMethod.toUpperCase()} bill ₹${totalAmountINR.toFixed(2)}${
+      cleanTipINR > 0 ? ` (incl. ₹${cleanTipINR.toFixed(0)} waiter tip)` : ''
+    }`;
+
+  const existingFilter = {
+    restaurantId: restaurant._id,
+    tableId: table._id,
+    type: 'bill',
+    status: { $in: ['pending', 'escalated', 'accepted', 'in_progress'] },
+  };
+  if (table.sessionResetAt) {
+    existingFilter.createdAt = { $gt: table.sessionResetAt };
+  }
+
+  let serviceRequest = await ServiceRequest.findOne(existingFilter);
+  const isUpdate = Boolean(serviceRequest);
+
+  const slaSeconds = Number(
+    restaurant.settings?.escalationSeconds || process.env.SERVICE_REQUEST_SLA_SECONDS || 60
+  );
+  const escalationDeadline = new Date(Date.now() + slaSeconds * 1000);
+
+  if (serviceRequest) {
+    serviceRequest.sessionId = sessionId || serviceRequest.sessionId;
+    serviceRequest.details = billSummaryText;
+    serviceRequest.priority = 'high';
+    serviceRequest.billDetails = {
+      ...(serviceRequest.billDetails || {}),
+      ...billDetails,
+    };
+    await serviceRequest.save();
+  } else {
+    serviceRequest = await ServiceRequest.create({
+      restaurantId: restaurant._id,
+      branchId: table.branchId || null,
+      tableId: table._id,
+      tableNumber: table.tableNumber,
+      sessionId: sessionId || unpaidOrders[0]?.sessionId || '',
+      type: 'bill',
+      priority: 'high',
+      details: billSummaryText,
+      status: 'pending',
+      assignedWaiterId: null,
+      escalationDeadline,
+      billDetails,
+    });
+    scheduleRequestEscalation(serviceRequest);
+  }
+
+  const populated = await ServiceRequest.findById(serviceRequest._id).populate(
+    'assignedWaiterId',
+    'name email isAvailable'
+  );
+
+  const payload = {
+    request: populated,
+    requestId: populated._id,
+    tableId: table._id,
+    tableNumber: table.tableNumber,
+    billDetails,
+  };
+
+  await dispatchNotification({
+    restaurantId: restaurant._id,
+    branchId: table.branchId,
+    recipientRole: 'waiter',
+    recipientUserId: null,
+    tableId: table._id,
+    tableNumber: table.tableNumber,
+    type: 'service_request',
+    title: `Bill Collection • Table ${table.tableNumber}`,
+    message: billSummaryText,
+    payload,
+    eventKey: `bill_req:${serviceRequest._id}:${Date.now()}`,
+    socketEvent: isUpdate ? 'request:updated' : 'request:new',
+  });
+
+  emitToRoom(`restaurant:${restaurant._id}:receptionist`, isUpdate ? 'request:updated' : 'request:new', payload);
+  emitToRoom(`table:${restaurant._id}:${table._id}`, isUpdate ? 'request:updated' : 'request:new', payload);
+
+  res.status(isUpdate ? 200 : 201).json({
+    success: true,
+    request: populated,
+    billDetails,
+  });
+});
+
 export const initiateTableOverallPayment = asyncHandler(async (req, res) => {
   const { restaurantSlug, tableId } = req.params;
-  const { method = 'razorpay' } = req.body || {};
+  const { method = 'razorpay', tipINR = 0, sessionId = '' } = req.body || {};
 
   const restaurant = await Restaurant.findOne({ slug: restaurantSlug.toLowerCase() });
   if (!restaurant) throw new ApiError(404, 'Restaurant not found');
@@ -826,16 +983,24 @@ export const initiateTableOverallPayment = asyncHandler(async (req, res) => {
     throw new ApiError(400, 'No unpaid orders remain for this table');
   }
 
-  const totalAmountINR = Number(
+  const parsedTip = Number(tipINR || 0);
+  const cleanTipINR =
+    Number.isFinite(parsedTip) && parsedTip > 0
+      ? Number(Math.min(100000, parsedTip).toFixed(2))
+      : 0;
+  const foodTotalINR = Number(
     unpaidOrders.reduce((sum, o) => sum + Number(o.totalAmountINR || 0), 0).toFixed(2)
   );
+  const totalAmountINR = Number((foodTotalINR + cleanTipINR).toFixed(2));
   const batchReceipt = `rcpt_tbl${table.tableNumber}_${Date.now().toString(36)}`;
 
   if (method === 'cash') {
     const settledOrders = [];
     const invoices = [];
 
-    for (const ord of unpaidOrders) {
+    for (let idx = 0; idx < unpaidOrders.length; idx += 1) {
+      const ord = unpaidOrders[idx];
+      const ordTip = idx === unpaidOrders.length - 1 ? cleanTipINR : 0;
       const payment = await Payment.create({
         restaurantId: restaurant._id,
         branchId: ord.branchId,
@@ -843,12 +1008,14 @@ export const initiateTableOverallPayment = asyncHandler(async (req, res) => {
         tableId: table._id,
         tableNumber: table.tableNumber,
         paymentCategory: 'order',
-        amountINR: ord.totalAmountINR,
+        amountINR: Number((Number(ord.totalAmountINR || 0) + ordTip).toFixed(2)),
+        tipINR: ordTip,
         method: 'cash',
         status: 'captured',
         receipt: `${batchReceipt}_${ord.orderNumber}`,
         paidAt: new Date(),
       });
+      ord.tipINR = ordTip;
       ord.paymentStatus = 'paid';
       ord.paymentMethod = 'cash';
       await ord.save();
@@ -859,9 +1026,20 @@ export const initiateTableOverallPayment = asyncHandler(async (req, res) => {
 
     const latestOrder = settledOrders[settledOrders.length - 1];
     const latestInvoice = invoices[invoices.length - 1];
+    const settledBillSummary = buildConsolidatedBillSummary({
+      restaurant,
+      table,
+      settledOrders,
+      invoices,
+      tipINR: cleanTipINR,
+      paymentMethod: 'cash',
+      collectedByName: 'Cash Settlement',
+    });
     const resetResult = await resetTableAfterOverallPayment({
       restaurantId: restaurant._id,
       tableId: table._id,
+      settledSessionId: sessionId || settledOrders[0]?.sessionId || table.currentSessionId || '',
+      settledBill: settledBillSummary,
     });
 
     await dispatchNotification({
@@ -878,6 +1056,7 @@ export const initiateTableOverallPayment = asyncHandler(async (req, res) => {
         orders: settledOrders,
         invoice: latestInvoice,
         invoices,
+        settledBillSummary,
         table: resetResult.table,
         tableReset: resetResult.tableReset,
       },
@@ -889,6 +1068,7 @@ export const initiateTableOverallPayment = asyncHandler(async (req, res) => {
       order: latestOrder,
       orders: settledOrders,
       invoice: latestInvoice,
+      settledBillSummary,
       table: resetResult.table,
       tableReset: resetResult.tableReset,
     });
@@ -896,6 +1076,12 @@ export const initiateTableOverallPayment = asyncHandler(async (req, res) => {
       order: latestOrder,
       orders: settledOrders,
       invoice: latestInvoice,
+      settledBillSummary,
+      table: resetResult.table,
+      tableReset: resetResult.tableReset,
+    });
+    emitToRoom(`table:${restaurant._id}:${table._id}`, 'bill:collected', {
+      settledBillSummary,
       table: resetResult.table,
       tableReset: resetResult.tableReset,
     });
@@ -905,6 +1091,7 @@ export const initiateTableOverallPayment = asyncHandler(async (req, res) => {
       mode: 'cash',
       orders: settledOrders,
       invoices,
+      settledBillSummary,
       totalAmountINR,
       table: resetResult.table,
       tableReset: resetResult.tableReset,
@@ -919,25 +1106,28 @@ export const initiateTableOverallPayment = asyncHandler(async (req, res) => {
       tableId: String(table._id),
       tableNumber: String(table.tableNumber),
       orderCount: String(unpaidOrders.length),
+      tipINR: String(cleanTipINR),
     },
   });
 
   await Promise.all(
-    unpaidOrders.map((ord) =>
-      Payment.create({
+    unpaidOrders.map((ord, idx) => {
+      const ordTip = idx === unpaidOrders.length - 1 ? cleanTipINR : 0;
+      return Payment.create({
         restaurantId: restaurant._id,
         branchId: ord.branchId,
         orderId: ord._id,
         tableId: table._id,
         tableNumber: table.tableNumber,
         paymentCategory: 'order',
-        amountINR: ord.totalAmountINR,
+        amountINR: Number((Number(ord.totalAmountINR || 0) + ordTip).toFixed(2)),
+        tipINR: ordTip,
         method: 'razorpay',
         status: 'created',
         razorpayOrderId: rzpOrder.id,
         receipt: `${batchReceipt}_${ord.orderNumber}`,
-      })
-    )
+      });
+    })
   );
 
   res.json({
@@ -945,13 +1135,14 @@ export const initiateTableOverallPayment = asyncHandler(async (req, res) => {
     razorpayOrder: rzpOrder,
     orderIds: unpaidOrders.map((o) => o._id),
     totalAmountINR,
+    tipINR: cleanTipINR,
     unpaidCount: unpaidOrders.length,
   });
 });
 
 export const verifyTableOverallPayment = asyncHandler(async (req, res) => {
   const { restaurantSlug, tableId } = req.params;
-  const { razorpayOrderId, razorpayPaymentId, razorpaySignature } = req.body;
+  const { razorpayOrderId, razorpayPaymentId, razorpaySignature, sessionId = '' } = req.body;
 
   const restaurant = await Restaurant.findOne({ slug: restaurantSlug.toLowerCase() });
   if (!restaurant) throw new ApiError(404, 'Restaurant not found');
@@ -999,25 +1190,42 @@ export const verifyTableOverallPayment = asyncHandler(async (req, res) => {
 
   const settledOrders = [];
   const invoices = [];
+  let totalTipINR = 0;
   for (const ord of unpaidOrders) {
+    const matchedPayment = paymentDocs.find((p) => String(p.orderId) === String(ord._id)) || null;
+    const ordTip = Number(matchedPayment?.tipINR || 0);
+    totalTipINR += ordTip;
+    ord.tipINR = ordTip;
     ord.paymentStatus = 'paid';
     ord.paymentMethod = 'razorpay';
     await ord.save();
     settledOrders.push(ord);
-    const matchedPayment = paymentDocs.find((p) => String(p.orderId) === String(ord._id)) || null;
     const inv = await createInvoiceForOrder({ order: ord, payment: matchedPayment });
     invoices.push(inv);
   }
 
-  const totalAmountINR = Number(
+  const foodTotalINR = Number(
     settledOrders.reduce((sum, o) => sum + Number(o.totalAmountINR || 0), 0).toFixed(2)
   );
+  const totalAmountINR = Number((foodTotalINR + totalTipINR).toFixed(2));
   const latestOrder = settledOrders[settledOrders.length - 1] || null;
   const latestInvoice = invoices[invoices.length - 1] || null;
+
+  const settledBillSummary = buildConsolidatedBillSummary({
+    restaurant,
+    table,
+    settledOrders,
+    invoices,
+    tipINR: totalTipINR,
+    paymentMethod: 'razorpay',
+    collectedByName: 'Online Payment',
+  });
 
   const resetResult = await resetTableAfterOverallPayment({
     restaurantId: restaurant._id,
     tableId: table._id,
+    settledSessionId: sessionId || settledOrders[0]?.sessionId || table.currentSessionId || '',
+    settledBill: settledBillSummary,
   });
 
   await dispatchNotification({
@@ -1034,6 +1242,7 @@ export const verifyTableOverallPayment = asyncHandler(async (req, res) => {
       orders: settledOrders,
       invoice: latestInvoice,
       invoices,
+      settledBillSummary,
       table: resetResult.table,
       tableReset: resetResult.tableReset,
     },
@@ -1045,6 +1254,7 @@ export const verifyTableOverallPayment = asyncHandler(async (req, res) => {
     order: latestOrder,
     orders: settledOrders,
     invoice: latestInvoice,
+    settledBillSummary,
     table: resetResult.table,
     tableReset: resetResult.tableReset,
   });
@@ -1052,6 +1262,7 @@ export const verifyTableOverallPayment = asyncHandler(async (req, res) => {
     order: latestOrder,
     orders: settledOrders,
     invoice: latestInvoice,
+    settledBillSummary,
     table: resetResult.table,
     tableReset: resetResult.tableReset,
   });
@@ -1059,6 +1270,12 @@ export const verifyTableOverallPayment = asyncHandler(async (req, res) => {
     order: latestOrder,
     orders: settledOrders,
     invoice: latestInvoice,
+    settledBillSummary,
+    table: resetResult.table,
+    tableReset: resetResult.tableReset,
+  });
+  emitToRoom(`table:${restaurant._id}:${table._id}`, 'bill:collected', {
+    settledBillSummary,
     table: resetResult.table,
     tableReset: resetResult.tableReset,
   });
@@ -1067,7 +1284,9 @@ export const verifyTableOverallPayment = asyncHandler(async (req, res) => {
     success: true,
     orders: settledOrders,
     invoices,
+    settledBillSummary,
     totalAmountINR,
+    tipINR: totalTipINR,
     table: resetResult.table,
     tableReset: resetResult.tableReset,
   });

@@ -8,6 +8,7 @@ import {
   initiateTableOverallPayment,
   requestTableTpin,
   resolveQrToken,
+  submitBillSettlementRequest,
   submitCustomerOrder,
   submitCustomerReview,
   submitServiceRequest,
@@ -27,6 +28,7 @@ router.get('/restaurant/:restaurantSlug/table/:tableId/session', getTableSession
 router.post('/restaurant/:restaurantSlug/table/:tableId/tpin/request', requestTableTpin);
 router.post('/restaurant/:restaurantSlug/table/:tableId/orders', submitCustomerOrder);
 router.post('/restaurant/:restaurantSlug/table/:tableId/pay/initiate', initiateTableOverallPayment);
+router.post('/restaurant/:restaurantSlug/table/:tableId/bill-request', submitBillSettlementRequest);
 router.post(
   '/restaurant/:restaurantSlug/table/:tableId/pay/verify',
   requireFields(['razorpayOrderId', 'razorpayPaymentId', 'razorpaySignature']),
