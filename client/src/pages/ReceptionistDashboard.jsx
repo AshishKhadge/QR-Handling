@@ -2,7 +2,6 @@ import React, { useEffect, useState } from 'react';
 import { AnimatePresence, motion } from 'framer-motion';
 import {
   FiAlertTriangle,
-  FiBell,
   FiCheckCircle,
   FiClipboard,
   FiClock,
@@ -422,7 +421,6 @@ export default function ReceptionistDashboard() {
     { id: 'attendance', label: 'Waiter Attendance', icon: FiShield, badge: pendingOtpWaiters.length },
     { id: 'attendance-report', label: 'Attendance Report', icon: FiClock, badge: 0 },
     { id: 'tables', label: 'Live Floor Tables', icon: FiGrid, badge: occupiedTablesCount },
-    { id: 'queue', label: 'Active Service Queue', icon: FiBell, badge: pendingRequests.length },
     { id: 'orders', label: 'Live Orders', icon: FiClipboard, badge: activeOrders.length },
     { id: 'bills', label: 'Live Bill & Payment Status', icon: FiCreditCard, badge: unpaidBillsCount },
     { id: 'waiters', label: 'Waiter Availability', icon: FiUsers, badge: availableWaitersCount },
