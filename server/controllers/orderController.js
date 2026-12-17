@@ -36,7 +36,8 @@ export const getKitchenOrders = asyncHandler(async (req, res) => {
 
 export const updateOrderStatus = asyncHandler(async (req, res) => {
   const { orderId } = req.params;
-  const { status } = req.body;
+  const rawStatus = String(req.body.status || '').toLowerCase();
+  const status = rawStatus === 'delivered' ? 'served' : rawStatus;
 
   if (!ORDER_STATUSES.includes(status)) {
     throw new ApiError(400, `Invalid order status: ${status}`);
@@ -92,14 +93,14 @@ export const updateOrderStatus = asyncHandler(async (req, res) => {
     ready: {
       type: 'order_ready',
       socketEvent: 'order:ready',
-      title: `Food Ready • Table ${order.tableNumber}`,
-      message: `Order ${order.orderNumber} is ready for pickup and serving!`,
+      title: `Food Ready for Delivery • Table ${order.tableNumber}`,
+      message: `Order ${order.orderNumber} is handed over from Kitchen. Deliver to Table ${order.tableNumber} and tap Delivered.`,
     },
     served: {
       type: 'order_served',
       socketEvent: 'order:status',
-      title: `Order Served • Table ${order.tableNumber}`,
-      message: `Order ${order.orderNumber} has been served to Table ${order.tableNumber}.`,
+      title: `Order Delivered • Table ${order.tableNumber}`,
+      message: `Order ${order.orderNumber} has been delivered to Table ${order.tableNumber}.`,
     },
     completed: {
       type: 'order_completed',

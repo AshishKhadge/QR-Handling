@@ -27,7 +27,10 @@ const STATUS_STYLES = {
 
 export default function StatusBadge({ status, className = '' }) {
   const key = String(status || '').toLowerCase();
-  const label = key.replace(/_/g, ' ').replace(/\b\w/g, (c) => c.toUpperCase());
+  const label =
+    key === 'served'
+      ? 'Delivered'
+      : key.replace(/_/g, ' ').replace(/\b\w/g, (c) => c.toUpperCase());
   const style = STATUS_STYLES[key] || 'bg-[#e8dcc6] text-[#35251E] border-[#b7a89a]';
 
   return (

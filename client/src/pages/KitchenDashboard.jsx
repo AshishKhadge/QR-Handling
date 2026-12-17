@@ -9,6 +9,7 @@ import {
   FiRefreshCw,
   FiSearch,
   FiTrash2,
+  FiTruck,
   FiX,
   FiZap,
 } from 'react-icons/fi';
@@ -54,8 +55,8 @@ const KDS_COLUMNS = [
     title: 'Ready to Serve',
     accent: 'border-t-emerald-600',
     headerBg: 'bg-emerald-700 text-white',
-    nextStatus: 'completed',
-    actionLabel: 'Mark Completed',
+    nextStatus: null,
+    actionLabel: null,
   },
   {
     key: 'completed',
@@ -185,9 +186,16 @@ export default function KitchenDashboard() {
       const { data } = await api.patch(`/orders/${orderId}/status`, { status: nextStatus });
       setOrders((prev) => prev.map((o) => (o._id === orderId ? data.order : o)));
       addToast({
-        title: `Order ${data.order.orderNumber} → ${nextStatus.toUpperCase()}`,
+        title:
+          nextStatus === 'ready'
+            ? `Order ${data.order.orderNumber} Ready & Handed to Waiter`
+            : `Order ${data.order.orderNumber} → ${nextStatus.toUpperCase()}`,
+        message:
+          nextStatus === 'ready'
+            ? `Waiter notified for Table ${data.order.tableNumber}. Status moves to Delivered once waiter serves it.`
+            : undefined,
         type: 'success',
-        duration: 2500,
+        duration: 3000,
       });
     } catch (err) {
       addToast({
@@ -383,6 +391,11 @@ export default function KitchenDashboard() {
               <FiCheck className="w-3.5 h-3.5" />
               {updatingId === order._id ? 'Updating...' : stageMeta.actionLabel}
             </button>
+          ) : order.status === 'ready' ? (
+            <div className="w-full py-2.5 px-3 rounded-xl bg-emerald-50 border border-emerald-200 text-emerald-800 text-xs font-semibold flex items-center justify-center gap-1.5">
+              <FiTruck className="w-3.5 h-3.5 shrink-0" />
+              <span>Handed to Waiter • Pending Delivery</span>
+            </div>
           ) : (
             <button
               type="button"

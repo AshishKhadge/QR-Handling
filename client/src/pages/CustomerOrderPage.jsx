@@ -45,7 +45,7 @@ const ORDER_STEPS = [
   { key: 'accepted', label: 'Accepted' },
   { key: 'preparing', label: 'Preparing' },
   { key: 'ready', label: 'Ready' },
-  { key: 'completed', label: 'Served' },
+  { key: 'completed', label: 'Delivered' },
 ];
 
 const stepIndexForStatus = (status) => {
