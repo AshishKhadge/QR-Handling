@@ -18,6 +18,7 @@ import {
   FiDownload,
   FiEdit2,
   FiExternalLink,
+  FiFileText,
   FiGrid,
   FiLock,
   FiMapPin,
@@ -68,7 +69,18 @@ export default function OwnerDashboard() {
   const [menuData, setMenuData] = useState({ categories: [], items: [], addOns: [] });
   const [staff, setStaff] = useState([]);
   const [branches, setBranches] = useState([]);
-  const [financials, setFinancials] = useState({ orders: [], payments: [], invoices: [] });
+  const [financials, setFinancials] = useState({
+    orders: [],
+    payments: [],
+    invoices: [],
+    summary: { billCount: 0, totalBilledINR: 0, onlinePaidINR: 0, cashPaidINR: 0, totalTaxINR: 0 },
+  });
+  const [billRange, setBillRange] = useState('7d');
+  const [billDateFrom, setBillDateFrom] = useState('');
+  const [billDateTo, setBillDateTo] = useState('');
+  const [billMethod, setBillMethod] = useState('all');
+  const [loadingBills, setLoadingBills] = useState(false);
+  const [previewInvoice, setPreviewInvoice] = useState(null);
 
   // Modals / Forms
   const [tableModal, setTableModal] = useState(false);
@@ -121,7 +133,14 @@ export default function OwnerDashboard() {
         api.get('/restaurant/menu'),
         api.get('/restaurant/staff'),
         api.get('/restaurant/branches'),
-        api.get('/restaurant/financials'),
+        api.get('/restaurant/financials', {
+          params: {
+            range: billRange === 'custom' ? 'all' : billRange,
+            ...(billDateFrom ? { dateFrom: billDateFrom } : {}),
+            ...(billDateTo ? { dateTo: billDateTo } : {}),
+            method: billMethod,
+          },
+        }),
       ]);
 
       setOverview(ovRes.data);
@@ -152,6 +171,68 @@ export default function OwnerDashboard() {
   useEffect(() => {
     loadAll();
   }, []);
+
+  const loadFilteredBills = async (
+    nextRange = billRange,
+    nextFrom = billDateFrom,
+    nextTo = billDateTo,
+    nextMethod = billMethod
+  ) => {
+    try {
+      setLoadingBills(true);
+      const { data } = await api.get('/restaurant/financials', {
+        params: {
+          range: nextRange === 'custom' ? 'all' : nextRange,
+          ...(nextFrom ? { dateFrom: nextFrom } : {}),
+          ...(nextTo ? { dateTo: nextTo } : {}),
+          method: nextMethod,
+        },
+      });
+      setFinancials(data);
+    } catch (err) {
+      addToast({
+        title: 'Failed to filter bills',
+        message: err.response?.data?.message || 'Try again.',
+        type: 'error',
+      });
+    } finally {
+      setLoadingBills(false);
+    }
+  };
+
+  const handleBillRangeSelect = (rangeKey) => {
+    setBillRange(rangeKey);
+    setBillDateFrom('');
+    setBillDateTo('');
+    loadFilteredBills(rangeKey, '', '', billMethod);
+  };
+
+  const handleExportBillsCsv = () => {
+    const bills = financials.invoices || [];
+    const rows = [
+      ['Bill #', 'Order #', 'Table', 'Subtotal (INR)', 'CGST', 'SGST', 'Service Charge', 'Grand Total (INR)', 'Method', 'Issued At'],
+      ...bills.map((b) => [
+        b.invoiceNumber || '',
+        b.orderId?.orderNumber || '',
+        `Table ${b.tableNumber}`,
+        b.subtotalINR ?? 0,
+        b.cgstINR ?? 0,
+        b.sgstINR ?? 0,
+        b.serviceChargeINR ?? 0,
+        b.grandTotalINR ?? 0,
+        (b.paymentMethod || 'razorpay').toUpperCase(),
+        new Date(b.issuedAt || b.createdAt).toLocaleString(),
+      ]),
+    ];
+    const csv = rows.map((r) => r.map((c) => `"${String(c).replace(/"/g, '""')}"`).join(',')).join('\n');
+    const blob = new Blob([csv], { type: 'text/csv;charset=utf-8;' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = `tableflow-bills-${billRange}.csv`;
+    a.click();
+    URL.revokeObjectURL(url);
+  };
 
   // File Download with JWT
   const downloadAuthenticatedFile = async (url, filename) => {
@@ -1286,65 +1367,203 @@ export default function OwnerDashboard() {
             <WaiterAttendanceReport refreshTrigger={staff.length} />
           )}
 
-          {/* TAB 5: FINANCIALS */}
+          {/* TAB 5: FINANCIALS & DATE-RANGE BILLS */}
           {activeTab === 'financials' && (
             <div className="space-y-6">
-              <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
+              {/* Timeframe Selector & Export Bar */}
+              <div className="bg-[#fbf8f2] border border-[#b7a89a]/50 rounded-2xl p-4 sm:p-5 space-y-4">
+                <div className="flex flex-wrap items-center justify-between gap-3">
+                  <div>
+                    <h2 className="font-serif text-xl font-bold text-[#722f37]">
+                      Customer Bills & Tax Invoices
+                    </h2>
+                    <p className="text-xs text-[#5c4b43]">
+                      View settled restaurant bills across last 7 days, 15 days, 30 days, 90 days, 1 year, or custom dates.
+                    </p>
+                  </div>
+                  <div className="flex flex-wrap items-center gap-2">
+                    <button
+                      type="button"
+                      onClick={() => loadFilteredBills()}
+                      className="px-3 py-2 rounded-xl bg-white border border-[#b7a89a]/60 text-xs font-semibold text-[#722f37] hover:bg-[#e8dcc6]/50 inline-flex items-center gap-1.5"
+                    >
+                      <FiRefreshCw className={`w-3.5 h-3.5 ${loadingBills ? 'animate-spin' : ''}`} />
+                      Refresh
+                    </button>
+                    <button
+                      type="button"
+                      onClick={handleExportBillsCsv}
+                      disabled={!(financials.invoices?.length > 0)}
+                      className="px-3.5 py-2 rounded-xl bg-[#722f37] hover:bg-[#592128] text-[#e8dcc6] text-xs font-semibold inline-flex items-center gap-1.5 disabled:opacity-50"
+                    >
+                      <FiDownload className="w-3.5 h-3.5" />
+                      Export CSV
+                    </button>
+                  </div>
+                </div>
+
+                {/* Preset Duration Pills */}
+                <div className="flex flex-wrap items-center gap-2">
+                  {[
+                    { key: '7d', label: 'Last 7 Days' },
+                    { key: '15d', label: 'Last 15 Days' },
+                    { key: '30d', label: 'Last 30 Days' },
+                    { key: '90d', label: 'Last 90 Days' },
+                    { key: '1y', label: 'Last 1 Year' },
+                    { key: 'all', label: 'All Bills' },
+                  ].map((opt) => (
+                    <button
+                      key={opt.key}
+                      type="button"
+                      onClick={() => handleBillRangeSelect(opt.key)}
+                      className={`px-3.5 py-1.5 rounded-full text-xs font-semibold border transition ${
+                        billRange === opt.key
+                          ? 'bg-[#722f37] text-[#e8dcc6] border-[#722f37] shadow-xs'
+                          : 'bg-white text-[#35251E] border-[#b7a89a]/60 hover:border-[#722f37]'
+                      }`}
+                    >
+                      {opt.label}
+                    </button>
+                  ))}
+                </div>
+
+                {/* Custom Date & Payment Method Filters */}
+                <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 text-xs pt-1">
+                  <div>
+                    <label className="font-semibold text-[#5c4b43] block mb-1">From Date</label>
+                    <input
+                      type="date"
+                      value={billDateFrom}
+                      onChange={(e) => {
+                        const val = e.target.value;
+                        setBillDateFrom(val);
+                        setBillRange('custom');
+                        loadFilteredBills('custom', val, billDateTo, billMethod);
+                      }}
+                      className="w-full px-3 py-2 rounded-xl bg-white border border-[#b7a89a]/60"
+                    />
+                  </div>
+                  <div>
+                    <label className="font-semibold text-[#5c4b43] block mb-1">To Date</label>
+                    <input
+                      type="date"
+                      value={billDateTo}
+                      onChange={(e) => {
+                        const val = e.target.value;
+                        setBillDateTo(val);
+                        setBillRange('custom');
+                        loadFilteredBills('custom', billDateFrom, val, billMethod);
+                      }}
+                      className="w-full px-3 py-2 rounded-xl bg-white border border-[#b7a89a]/60"
+                    />
+                  </div>
+                  <div>
+                    <label className="font-semibold text-[#5c4b43] block mb-1">Payment Method</label>
+                    <select
+                      value={billMethod}
+                      onChange={(e) => {
+                        const val = e.target.value;
+                        setBillMethod(val);
+                        loadFilteredBills(billRange, billDateFrom, billDateTo, val);
+                      }}
+                      className="w-full px-3 py-2 rounded-xl bg-white border border-[#b7a89a]/60 font-medium"
+                    >
+                      <option value="all">All Methods</option>
+                      <option value="razorpay">Online (Razorpay)</option>
+                      <option value="cash">Cash</option>
+                    </select>
+                  </div>
+                </div>
+              </div>
+
+              {/* Range Totals */}
+              <div className="grid grid-cols-2 lg:grid-cols-4 gap-4">
+                <div className="bg-[#fbf8f2] border border-[#b7a89a]/50 rounded-2xl p-4">
+                  <p className="text-xs text-[#8d7d6f] font-semibold">Bills Issued</p>
+                  <p className="font-serif text-2xl font-bold text-[#722f37] mt-1">
+                    {financials.summary?.billCount ?? financials.invoices?.length ?? 0}
+                  </p>
+                </div>
+                <div className="bg-[#fbf8f2] border border-[#b7a89a]/50 rounded-2xl p-4">
+                  <p className="text-xs text-[#8d7d6f] font-semibold">Total Billed Amount</p>
+                  <p className="font-serif text-2xl font-bold text-[#722f37] mt-1">
+                    {formatINR(financials.summary?.totalBilledINR ?? 0)}
+                  </p>
+                </div>
                 <div className="bg-[#fbf8f2] border border-[#b7a89a]/50 rounded-2xl p-4">
                   <p className="text-xs text-[#8d7d6f] font-semibold">Online (Razorpay) Settled</p>
                   <p className="font-serif text-2xl font-bold text-[#722f37] mt-1">
-                    {formatINR(metrics.onlinePayments)}
+                    {formatINR(financials.summary?.onlinePaidINR ?? 0)}
                   </p>
                 </div>
                 <div className="bg-[#fbf8f2] border border-[#b7a89a]/50 rounded-2xl p-4">
                   <p className="text-xs text-[#8d7d6f] font-semibold">Cash Settled</p>
                   <p className="font-serif text-2xl font-bold text-[#722f37] mt-1">
-                    {formatINR(metrics.cashPayments)}
-                  </p>
-                </div>
-                <div className="bg-[#fbf8f2] border border-[#b7a89a]/50 rounded-2xl p-4">
-                  <p className="text-xs text-[#8d7d6f] font-semibold">GST Invoices Issued</p>
-                  <p className="font-serif text-2xl font-bold text-[#722f37] mt-1">
-                    {financials.invoices?.length || 0}
+                    {formatINR(financials.summary?.cashPaidINR ?? 0)}
                   </p>
                 </div>
               </div>
 
+              {/* Bills Table */}
               <div className="bg-[#fbf8f2] border border-[#b7a89a]/50 rounded-2xl overflow-hidden">
-                <div className="px-5 py-3.5 border-b border-[#b7a89a]/35">
-                  <h3 className="font-serif text-lg font-bold text-[#722f37]">
-                    Order & Invoice Ledger
-                  </h3>
-                </div>
                 <div className="overflow-x-auto">
                   <table className="w-full text-left text-xs">
                     <thead className="bg-[#e8dcc6]/70 text-[#722f37] uppercase">
                       <tr>
-                        <th className="px-4 py-3">Order #</th>
+                        <th className="px-4 py-3">Bill #</th>
                         <th className="px-4 py-3">Table</th>
+                        <th className="px-4 py-3">Order #</th>
+                        <th className="px-4 py-3">Subtotal</th>
+                        <th className="px-4 py-3">GST + Svc</th>
                         <th className="px-4 py-3">Total (INR)</th>
                         <th className="px-4 py-3">Method</th>
-                        <th className="px-4 py-3">Payment</th>
-                        <th className="px-4 py-3">Order Status</th>
-                        <th className="px-4 py-3">Time</th>
+                        <th className="px-4 py-3">Date & Time</th>
+                        <th className="px-4 py-3 text-right">Details</th>
                       </tr>
                     </thead>
                     <tbody className="divide-y divide-[#b7a89a]/30 bg-white">
-                      {(financials.orders || []).map((o) => (
-                        <tr key={o._id}>
-                          <td className="px-4 py-3 font-bold text-[#722f37]">{o.orderNumber}</td>
-                          <td className="px-4 py-3">Table {o.tableNumber}</td>
-                          <td className="px-4 py-3 font-semibold">{formatINR(o.totalAmountINR)}</td>
-                          <td className="px-4 py-3 uppercase">{o.paymentMethod}</td>
-                          <td className="px-4 py-3">
-                            <StatusBadge status={o.paymentStatus} />
+                      {(financials.invoices || []).map((inv) => (
+                        <tr key={inv._id}>
+                          <td className="px-4 py-3 font-bold text-[#722f37]">
+                            {inv.invoiceNumber}
                           </td>
-                          <td className="px-4 py-3">
-                            <StatusBadge status={o.status} />
+                          <td className="px-4 py-3">Table {inv.tableNumber}</td>
+                          <td className="px-4 py-3 font-mono text-[#5c4b43]">
+                            {inv.orderId?.orderNumber || '—'}
                           </td>
-                          <td className="px-4 py-3 text-[#5c4b43]">{formatTimeAgo(o.createdAt)}</td>
+                          <td className="px-4 py-3">{formatINR(inv.subtotalINR)}</td>
+                          <td className="px-4 py-3 text-[#5c4b43]">
+                            {formatINR(
+                              (inv.cgstINR || 0) + (inv.sgstINR || 0) + (inv.serviceChargeINR || 0)
+                            )}
+                          </td>
+                          <td className="px-4 py-3 font-bold text-[#35251E]">
+                            {formatINR(inv.grandTotalINR)}
+                          </td>
+                          <td className="px-4 py-3 uppercase font-semibold text-[#5c4b43]">
+                            {inv.paymentMethod || 'razorpay'}
+                          </td>
+                          <td className="px-4 py-3 text-[#5c4b43]">
+                            {new Date(inv.issuedAt || inv.createdAt).toLocaleString()}
+                          </td>
+                          <td className="px-4 py-3 text-right">
+                            <button
+                              type="button"
+                              onClick={() => setPreviewInvoice(inv)}
+                              className="px-3 py-1.5 rounded-lg bg-[#e8dcc6] hover:bg-[#d6c5a7] text-[#722f37] font-semibold inline-flex items-center gap-1"
+                            >
+                              <FiFileText className="w-3.5 h-3.5" /> View
+                            </button>
+                          </td>
                         </tr>
                       ))}
+                      {(financials.invoices || []).length === 0 && (
+                        <tr>
+                          <td colSpan={9} className="px-4 py-8 text-center text-[#5c4b43]">
+                            No bills found for the selected timeframe.
+                          </td>
+                        </tr>
+                      )}
                     </tbody>
                   </table>
                 </div>
@@ -1894,6 +2113,53 @@ export default function OwnerDashboard() {
           loadAll();
         }}
       />
+
+      {/* Invoice / Bill Detail Modal */}
+      <Modal
+        isOpen={Boolean(previewInvoice)}
+        onClose={() => setPreviewInvoice(null)}
+        title={`Tax Bill • ${previewInvoice?.invoiceNumber || ''}`}
+        subtitle={`Table ${previewInvoice?.tableNumber || ''} • ${
+          previewInvoice?.issuedAt
+            ? new Date(previewInvoice.issuedAt).toLocaleString()
+            : ''
+        }`}
+      >
+        {previewInvoice && (
+          <div className="space-y-3 text-xs">
+            <div className="rounded-xl border border-[#b7a89a]/50 bg-white divide-y divide-[#b7a89a]/25">
+              {(previewInvoice.lineItems || []).map((it, idx) => (
+                <div key={idx} className="px-3.5 py-2.5 flex items-center justify-between gap-2">
+                  <span className="font-medium text-[#35251E]">
+                    {it.quantity} × {it.name}
+                  </span>
+                  <span className="font-semibold text-[#722f37]">{formatINR(it.totalINR)}</span>
+                </div>
+              ))}
+            </div>
+            <div className="rounded-xl bg-[#fbf8f2] border border-[#b7a89a]/40 p-3.5 space-y-1">
+              <div className="flex justify-between text-[#5c4b43]">
+                <span>Subtotal</span>
+                <span>{formatINR(previewInvoice.subtotalINR)}</span>
+              </div>
+              <div className="flex justify-between text-[#5c4b43]">
+                <span>CGST + SGST</span>
+                <span>
+                  {formatINR((previewInvoice.cgstINR || 0) + (previewInvoice.sgstINR || 0))}
+                </span>
+              </div>
+              <div className="flex justify-between text-[#5c4b43]">
+                <span>Service Charge</span>
+                <span>{formatINR(previewInvoice.serviceChargeINR || 0)}</span>
+              </div>
+              <div className="flex justify-between font-bold text-sm text-[#722f37] pt-1.5 border-t border-[#b7a89a]/40">
+                <span>Grand Total ({(previewInvoice.paymentMethod || 'razorpay').toUpperCase()})</span>
+                <span>{formatINR(previewInvoice.grandTotalINR)}</span>
+              </div>
+            </div>
+          </div>
+        )}
+      </Modal>
     </DashboardLayout>
   );
 }

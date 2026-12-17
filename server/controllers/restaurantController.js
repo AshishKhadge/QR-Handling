@@ -821,12 +821,97 @@ export const assignWaiterTables = asyncHandler(async (req, res) => {
   res.json({ success: true, assignment });
 });
 
-// 7. Financial Management & Order History
+// 7. Financial Management & Date-Range Bills Report
 export const getFinancialRecords = asyncHandler(async (req, res) => {
+  const { range = '7d', dateFrom, dateTo, method = 'all' } = req.query;
+
+  const now = new Date();
+  let startDate = null;
+  let endDate = now;
+
+  if (dateFrom || dateTo) {
+    if (dateFrom) startDate = new Date(`${dateFrom}T00:00:00.000Z`);
+    if (dateTo) endDate = new Date(`${dateTo}T23:59:59.999Z`);
+  } else if (range && range !== 'all') {
+    const daysMap = {
+      '1d': 1,
+      '7d': 7,
+      '15d': 15,
+      '30d': 30,
+      '90d': 90,
+      '1y': 365,
+      '365d': 365,
+    };
+    const days = daysMap[String(range).toLowerCase()] || Number(range);
+    if (Number.isFinite(days) && days > 0) {
+      startDate = new Date(now.getTime() - days * 86400000);
+    }
+  }
+
+  const invoiceDateFilter = {};
+  const orderDateFilter = {};
+  if (startDate || (dateTo && endDate)) {
+    if (startDate) {
+      invoiceDateFilter.$gte = startDate;
+      orderDateFilter.$gte = startDate;
+    }
+    if (endDate) {
+      invoiceDateFilter.$lte = endDate;
+      orderDateFilter.$lte = endDate;
+    }
+  }
+
+  const invoiceQuery = { restaurantId: req.tenantId };
+  if (Object.keys(invoiceDateFilter).length) invoiceQuery.issuedAt = invoiceDateFilter;
+  if (method && method !== 'all') invoiceQuery.paymentMethod = method;
+
+  const orderQuery = { restaurantId: req.tenantId, status: { $ne: 'cancelled' } };
+  if (Object.keys(orderDateFilter).length) orderQuery.createdAt = orderDateFilter;
+  if (method && method !== 'all') orderQuery.paymentMethod = method;
+
   const [orders, payments, invoices] = await Promise.all([
-    Order.find({ restaurantId: req.tenantId }).sort({ createdAt: -1 }).limit(100),
-    Payment.find({ restaurantId: req.tenantId, paymentCategory: 'order' }).sort({ createdAt: -1 }).limit(100),
-    Invoice.find({ restaurantId: req.tenantId }).sort({ issuedAt: -1 }).limit(100),
+    Order.find(orderQuery).sort({ createdAt: -1 }).limit(500),
+    Payment.find({
+      restaurantId: req.tenantId,
+      paymentCategory: 'order',
+      ...(Object.keys(orderDateFilter).length ? { createdAt: orderDateFilter } : {}),
+    })
+      .sort({ createdAt: -1 })
+      .limit(500),
+    Invoice.find(invoiceQuery)
+      .populate('orderId', 'orderNumber status paymentStatus')
+      .sort({ issuedAt: -1 })
+      .limit(500),
   ]);
-  res.json({ success: true, orders, payments, invoices });
+
+  let totalBilledINR = 0;
+  let onlinePaidINR = 0;
+  let cashPaidINR = 0;
+  let totalTaxINR = 0;
+
+  for (const inv of invoices) {
+    const amt = Number(inv.grandTotalINR || 0);
+    totalBilledINR += amt;
+    totalTaxINR += Number(inv.cgstINR || 0) + Number(inv.sgstINR || 0);
+    if (inv.paymentMethod === 'cash') {
+      cashPaidINR += amt;
+    } else {
+      onlinePaidINR += amt;
+    }
+  }
+
+  res.json({
+    success: true,
+    range,
+    summary: {
+      billCount: invoices.length,
+      totalBilledINR: Number(totalBilledINR.toFixed(2)),
+      onlinePaidINR: Number(onlinePaidINR.toFixed(2)),
+      cashPaidINR: Number(cashPaidINR.toFixed(2)),
+      totalTaxINR: Number(totalTaxINR.toFixed(2)),
+    },
+    orders,
+    payments,
+    invoices,
+  });
 });
