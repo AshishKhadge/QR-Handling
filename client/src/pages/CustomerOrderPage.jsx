@@ -28,6 +28,7 @@ import {
   FiStar,
   FiTrash2,
   FiUserCheck,
+  FiUsers,
   FiWind,
   FiX,
 } from 'react-icons/fi';
@@ -151,6 +152,10 @@ export default function CustomerOrderPage() {
   const [latestInvoice, setLatestInvoice] = useState(null);
   const [invoicesByOrderId, setInvoicesByOrderId] = useState({});
   const [viewingBill, setViewingBill] = useState(null);
+  const [splitBillModalOpen, setSplitBillModalOpen] = useState(false);
+  const [splitPeopleInput, setSplitPeopleInput] = useState('2');
+  const [splitError, setSplitError] = useState('');
+  const [splitResultPopup, setSplitResultPopup] = useState(null);
 
   // Review Modal
   const [reviewOpen, setReviewOpen] = useState(false);
@@ -1057,6 +1062,49 @@ export default function CustomerOrderPage() {
     }
   };
 
+  const handleOpenSplitBill = () => {
+    setSplitError('');
+    setSplitPeopleInput('2');
+    setSplitBillModalOpen(true);
+  };
+
+  const handleCalculateSplitBill = (e) => {
+    if (e?.preventDefault) e.preventDefault();
+    const count = parseInt(splitPeopleInput, 10);
+    if (!Number.isFinite(count) || count < 2 || count > 50) {
+      setSplitError('Please enter a valid number of people between 2 and 50.');
+      return;
+    }
+
+    const total = Number(overallBillSummary.total || 0);
+    const totalPaise = Math.round(total * 100);
+    const basePaise = Math.floor(totalPaise / count);
+    const remainderPaise = totalPaise - basePaise * count;
+
+    const breakdown = Array.from({ length: count }, (_, idx) => {
+      const paise = basePaise + (idx < remainderPaise ? 1 : 0);
+      return {
+        person: idx + 1,
+        amount: Number((paise / 100).toFixed(2)),
+      };
+    });
+
+    const perPersonExact = Number((total / count).toFixed(2));
+    const subtotalPerPerson = Number((overallBillSummary.subtotal / count).toFixed(2));
+    const taxesPerPerson = Number((overallBillSummary.taxes / count).toFixed(2));
+
+    setSplitError('');
+    setSplitBillModalOpen(false);
+    setSplitResultPopup({
+      peopleCount: count,
+      totalAmount: total,
+      perPersonAmount: perPersonExact,
+      subtotalPerPerson,
+      taxesPerPerson,
+      breakdown,
+    });
+  };
+
   const handleSubmitReview = async (e) => {
     e.preventDefault();
     try {
@@ -1687,15 +1735,15 @@ export default function CustomerOrderPage() {
                   The same TPIN applies to all orders for Table {table.tableNumber}. Paying the overall bill settles all unpaid orders, empties the table, and resets table history.
                 </p>
 
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
                   <button
                     type="button"
                     onClick={startOverallRazorpayPayment}
                     disabled={paymentProcessing}
                     className="w-full py-3 px-4 rounded-xl bg-[#D5A64A] hover:bg-[#c5963a] text-[#35251E] font-bold text-xs sm:text-sm inline-flex items-center justify-center gap-2 transition disabled:opacity-60"
                   >
-                    <FiCreditCard className="w-4 h-4" />
-                    Pay Overall Bill Online • {formatINR(overallBillSummary.total)}
+                    <FiCreditCard className="w-4 h-4 shrink-0" />
+                    <span className="truncate">Pay Online • {formatINR(overallBillSummary.total)}</span>
                   </button>
                   <button
                     type="button"
@@ -1703,7 +1751,16 @@ export default function CustomerOrderPage() {
                     disabled={paymentProcessing}
                     className="w-full py-3 px-4 rounded-xl bg-white/15 hover:bg-white/25 text-[#FFFDF8] border border-white/25 font-semibold text-xs sm:text-sm transition disabled:opacity-60"
                   >
-                    Settle Overall Bill (Cash)
+                    Settle Bill (Cash)
+                  </button>
+                  <button
+                    type="button"
+                    onClick={handleOpenSplitBill}
+                    disabled={paymentProcessing}
+                    className="w-full py-3 px-4 rounded-xl bg-[#FFF4DF]/15 hover:bg-[#FFF4DF]/25 text-[#FFF4DF] border border-[#D5A64A]/60 font-semibold text-xs sm:text-sm inline-flex items-center justify-center gap-2 transition disabled:opacity-60"
+                  >
+                    <FiUsers className="w-4 h-4 shrink-0 text-[#D5A64A]" />
+                    <span>Split Bill</span>
                   </button>
                 </div>
               </div>
@@ -3112,6 +3169,260 @@ export default function CustomerOrderPage() {
                 >
                   Try Entering Again
                 </button>
+              </div>
+            </motion.div>
+          </motion.div>
+        )}
+      </AnimatePresence>
+
+      {/* Split Bill Count Input Modal */}
+      <AnimatePresence>
+        {splitBillModalOpen && (
+          <motion.div
+            initial={{ opacity: 0 }}
+            animate={{ opacity: 1 }}
+            exit={{ opacity: 0 }}
+            className="fixed inset-0 z-50 bg-black/55 backdrop-blur-sm flex items-end sm:items-center justify-center p-0 sm:p-4"
+          >
+            <motion.div
+              initial={{ opacity: 0, y: 40, scale: 0.95 }}
+              animate={{ opacity: 1, y: 0, scale: 1 }}
+              exit={{ opacity: 0, y: 32, scale: 0.95 }}
+              transition={{ type: 'spring', stiffness: 330, damping: 26 }}
+              className="w-full sm:max-w-md bg-[#FFFDF8] rounded-t-3xl sm:rounded-3xl border border-[#b7a89a]/50 shadow-2xl overflow-hidden"
+            >
+              <div className="bg-gradient-to-r from-[#722f37] to-[#592128] px-5 py-4 text-[#e8dcc6] flex items-center justify-between">
+                <div className="flex items-center gap-3">
+                  <div className="w-10 h-10 rounded-xl bg-[#e8dcc6]/15 border border-[#e8dcc6]/30 flex items-center justify-center text-[#D5A64A]">
+                    <FiUsers className="w-5 h-5" />
+                  </div>
+                  <div>
+                    <p className="text-[10px] uppercase tracking-[0.18em] text-[#e8dcc6]/80 font-semibold">
+                      Table {table.tableNumber} • Group Billing
+                    </p>
+                    <h3 className="font-display text-lg font-bold text-[#FFFDF8]">
+                      Split Overall Bill
+                    </h3>
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setSplitBillModalOpen(false)}
+                  className="p-2 rounded-xl bg-white/10 hover:bg-white/20 text-[#e8dcc6]"
+                  aria-label="Close split bill dialog"
+                >
+                  <FiX className="w-4 h-4" />
+                </button>
+              </div>
+
+              <form onSubmit={handleCalculateSplitBill} className="p-5 space-y-4">
+                <div className="flex items-center justify-between px-4 py-3 rounded-xl bg-[#f5efe4] border border-[#b7a89a]/40 text-xs">
+                  <span className="text-[#5c4b43] font-medium">Overall Table Bill</span>
+                  <span className="font-bold text-[#722f37] text-base">
+                    {formatINR(overallBillSummary.total)}
+                  </span>
+                </div>
+
+                <div>
+                  <label className="text-xs font-semibold text-[#5c4b43] block mb-2">
+                    Enter Number of People to Split Bill
+                  </label>
+                  <div className="flex items-center gap-2.5">
+                    <button
+                      type="button"
+                      onClick={() =>
+                        setSplitPeopleInput((v) => String(Math.max(2, (parseInt(v, 10) || 2) - 1)))
+                      }
+                      className="w-11 h-12 rounded-xl bg-[#e8dcc6] hover:bg-[#d7c6ab] text-[#722f37] flex items-center justify-center font-bold"
+                    >
+                      <FiMinus className="w-4 h-4" />
+                    </button>
+                    <input
+                      type="number"
+                      min={2}
+                      max={50}
+                      value={splitPeopleInput}
+                      onChange={(e) => {
+                        setSplitError('');
+                        setSplitPeopleInput(e.target.value);
+                      }}
+                      placeholder="e.g. 4"
+                      className="flex-1 h-12 px-4 rounded-xl bg-white border-2 border-[#b7a89a]/60 focus:border-[#722f37] text-center font-mono text-xl font-bold text-[#35251E] focus:outline-none"
+                    />
+                    <button
+                      type="button"
+                      onClick={() =>
+                        setSplitPeopleInput((v) => String(Math.min(50, (parseInt(v, 10) || 1) + 1)))
+                      }
+                      className="w-11 h-12 rounded-xl bg-[#722f37] hover:bg-[#592128] text-[#e8dcc6] flex items-center justify-center font-bold"
+                    >
+                      <FiPlus className="w-4 h-4" />
+                    </button>
+                  </div>
+
+                  {/* Quick Presets */}
+                  <div className="flex items-center gap-2 mt-2.5 flex-wrap">
+                    {[2, 3, 4, 5, 6, 8].map((n) => (
+                      <button
+                        key={n}
+                        type="button"
+                        onClick={() => {
+                          setSplitError('');
+                          setSplitPeopleInput(String(n));
+                        }}
+                        className={`px-3 py-1.5 rounded-lg text-xs font-semibold border transition ${
+                          String(splitPeopleInput) === String(n)
+                            ? 'bg-[#722f37] text-[#e8dcc6] border-[#722f37]'
+                            : 'bg-white text-[#5c4b43] border-[#b7a89a]/50 hover:border-[#722f37]'
+                        }`}
+                      >
+                        {n} People
+                      </button>
+                    ))}
+                  </div>
+
+                  {splitError && (
+                    <p className="text-xs font-semibold text-red-600 mt-2">{splitError}</p>
+                  )}
+                </div>
+
+                <div className="flex gap-2.5 pt-1">
+                  <button
+                    type="button"
+                    onClick={() => setSplitBillModalOpen(false)}
+                    className="px-4 py-3 rounded-xl border border-[#b7a89a]/70 text-[#35251E] text-xs font-semibold hover:bg-[#e8dcc6]/40"
+                  >
+                    Cancel
+                  </button>
+                  <button
+                    type="submit"
+                    className="flex-1 py-3 rounded-xl bg-[#722f37] hover:bg-[#592128] text-[#e8dcc6] font-semibold text-sm shadow-wine"
+                  >
+                    Show Split Amount
+                  </button>
+                </div>
+              </form>
+            </motion.div>
+          </motion.div>
+        )}
+      </AnimatePresence>
+
+      {/* Split Bill Per-Person Popup Card */}
+      <AnimatePresence>
+        {splitResultPopup && (
+          <motion.div
+            initial={{ opacity: 0 }}
+            animate={{ opacity: 1 }}
+            exit={{ opacity: 0 }}
+            className="fixed inset-0 z-[60] bg-black/60 backdrop-blur-xs flex items-center justify-center p-4"
+          >
+            <motion.div
+              initial={{ opacity: 0, scale: 0.88, y: 20 }}
+              animate={{ opacity: 1, scale: 1, y: 0 }}
+              exit={{ opacity: 0, scale: 0.9, y: 16 }}
+              transition={{ type: 'spring', stiffness: 360, damping: 25 }}
+              className="w-full max-w-md bg-[#FFFDF8] rounded-3xl border-2 border-[#D5A64A] shadow-2xl overflow-hidden"
+            >
+              <div className="bg-gradient-to-br from-[#722f37] to-[#592128] px-5 py-4 text-[#e8dcc6] flex items-center justify-between">
+                <div>
+                  <p className="text-[10px] uppercase tracking-[0.18em] text-[#D5A64A] font-bold">
+                    Table {table.tableNumber} • Split Summary
+                  </p>
+                  <h3 className="font-display text-lg font-bold text-white">
+                    Split Among {splitResultPopup.peopleCount} People
+                  </h3>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setSplitResultPopup(null)}
+                  className="p-2 rounded-xl bg-white/10 hover:bg-white/20 text-[#e8dcc6]"
+                  aria-label="Close split popup card"
+                >
+                  <FiX className="w-4 h-4" />
+                </button>
+              </div>
+
+              <div className="p-5 space-y-4">
+                {/* Per-Person Amount Highlight Card */}
+                <div className="rounded-2xl bg-[#FFF4DF] border border-[#D5A64A]/70 p-4 text-center space-y-1">
+                  <p className="text-[11px] uppercase tracking-[0.15em] font-bold text-[#8a6116]">
+                    Amount Each Person Has To Pay
+                  </p>
+                  <p className="font-serif text-3xl sm:text-4xl font-extrabold text-[#722f37]">
+                    {formatINR(splitResultPopup.perPersonAmount)}
+                  </p>
+                  <p className="text-[11px] text-[#5c4b43]">
+                    Total {formatINR(splitResultPopup.totalAmount)} ÷ {splitResultPopup.peopleCount} people
+                    (Sub {formatINR(splitResultPopup.subtotalPerPerson)} + Tax/Svc{' '}
+                    {formatINR(splitResultPopup.taxesPerPerson)})
+                  </p>
+                </div>
+
+                {/* Per-Person Exact Share List */}
+                <div className="max-h-48 overflow-y-auto rounded-2xl border border-[#b7a89a]/40 bg-white divide-y divide-[#b7a89a]/25">
+                  {splitResultPopup.breakdown.map((row) => (
+                    <div
+                      key={row.person}
+                      className="px-3.5 py-2.5 flex items-center justify-between text-xs"
+                    >
+                      <span className="font-semibold text-[#35251E] inline-flex items-center gap-2">
+                        <span className="w-6 h-6 rounded-full bg-[#e8dcc6] text-[#722f37] font-bold text-[11px] flex items-center justify-center">
+                          {row.person}
+                        </span>
+                        Person {row.person}
+                      </span>
+                      <span className="font-bold text-[#722f37] text-sm">
+                        {formatINR(row.amount)}
+                      </span>
+                    </div>
+                  ))}
+                </div>
+
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setSplitResultPopup(null);
+                      startOverallRazorpayPayment();
+                    }}
+                    disabled={paymentProcessing}
+                    className="w-full py-3 rounded-xl bg-[#722f37] hover:bg-[#592128] text-[#e8dcc6] font-semibold text-xs inline-flex items-center justify-center gap-1.5"
+                  >
+                    <FiCreditCard className="w-4 h-4" />
+                    Pay Overall Bill Online
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setSplitResultPopup(null);
+                      settleOverallCashPayment();
+                    }}
+                    disabled={paymentProcessing}
+                    className="w-full py-3 rounded-xl bg-[#e8dcc6] hover:bg-[#d9c7a8] text-[#35251E] font-semibold text-xs"
+                  >
+                    Settle Cash at Table
+                  </button>
+                </div>
+
+                <div className="flex items-center justify-between pt-1">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setSplitResultPopup(null);
+                      setSplitBillModalOpen(true);
+                    }}
+                    className="text-xs font-semibold text-[#722f37] hover:underline"
+                  >
+                    ← Change Number of People
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setSplitResultPopup(null)}
+                    className="px-4 py-1.5 rounded-lg border border-[#b7a89a]/60 text-xs font-semibold text-[#5c4b43] hover:bg-[#e8dcc6]/40"
+                  >
+                    Close
+                  </button>
+                </div>
               </div>
             </motion.div>
           </motion.div>
