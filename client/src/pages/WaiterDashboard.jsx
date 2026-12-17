@@ -10,7 +10,6 @@ import {
   FiPlay,
   FiRefreshCw,
   FiTruck,
-  FiVolume2,
   FiX,
 } from 'react-icons/fi';
 import DashboardLayout from '../layouts/DashboardLayout';
@@ -23,14 +22,12 @@ import { DashboardSkeleton } from '../components/common/Skeleton';
 import {
   getBrowserNotificationStatus,
   initAudioUnlockListeners,
-  isAudioUnlocked,
   playNotificationChime,
   requestBrowserNotificationPermission,
   showBrowserNotification,
   startContinuousAlarm,
   stopContinuousAlarm,
   triggerMobileVibration,
-  unlockAudio,
 } from '../utils/sound';
 import { formatINR, formatTimeAgo, getSecondsRemaining } from '../utils/format';
 
@@ -46,9 +43,6 @@ export default function WaiterDashboard() {
   const [nowTick, setNowTick] = useState(Date.now());
   const [notifTick, setNotifTick] = useState(0);
   const [activeSection, setActiveSection] = useState('requests');
-  const [audioReady, setAudioReady] = useState(() => isAudioUnlocked());
-  const [notifPermission, setNotifPermission] = useState(() => getBrowserNotificationStatus());
-  const [alarmBlocked, setAlarmBlocked] = useState(false);
   const [liveCallAlert, setLiveCallAlert] = useState(null);
   const [servingOrderId, setServingOrderId] = useState(null);
 
@@ -77,31 +71,6 @@ export default function WaiterDashboard() {
       message,
       type: variant === 'urgent' ? 'warning' : 'success',
       duration: 8000,
-    });
-  };
-
-  const handleEnablePhoneAlerts = async () => {
-    localStorage.setItem('tableflow_sound', 'true');
-    const unlocked = await unlockAudio();
-    setAudioReady(unlocked || isAudioUnlocked());
-    const perm = await requestBrowserNotificationPermission();
-    setNotifPermission(perm);
-    playNotificationChime('urgent');
-    triggerMobileVibration([180, 80, 180]);
-    if (perm === 'granted') {
-      showBrowserNotification({
-        title: 'TABLEFLOW Waiter Alerts Ready',
-        body: 'You will hear a beep and receive phone notifications when a table calls.',
-        tag: 'waiter-test-alert',
-      });
-    }
-    addToast({
-      title: perm === 'granted' ? 'Phone Alerts & Beep Enabled!' : 'Beep Sound Enabled!',
-      message:
-        perm === 'denied'
-          ? 'Browser notifications are blocked in phone settings, but in-app beep & vibration are active.'
-          : 'You will receive sound beeps & alerts when customers call staff or waiter.',
-      type: 'success',
     });
   };
 
@@ -174,9 +143,13 @@ export default function WaiterDashboard() {
 
   useEffect(() => {
     initAudioUnlockListeners();
-    const checkUnlock = () => setAudioReady(isAudioUnlocked());
-    window.addEventListener('pointerdown', checkUnlock, { passive: true });
-    window.addEventListener('touchstart', checkUnlock, { passive: true });
+    const requestOnFirstTap = () => {
+      if (getBrowserNotificationStatus() === 'default') {
+        requestBrowserNotificationPermission();
+      }
+      window.removeEventListener('pointerdown', requestOnFirstTap, true);
+    };
+    window.addEventListener('pointerdown', requestOnFirstTap, true);
 
     loadData();
     // 1-second local UI ticker to display remaining seconds from server's persistent escalationDeadline
@@ -195,8 +168,7 @@ export default function WaiterDashboard() {
       clearInterval(timer);
       if (poll) clearInterval(poll);
       document.removeEventListener('visibilitychange', onVisibility);
-      window.removeEventListener('pointerdown', checkUnlock);
-      window.removeEventListener('touchstart', checkUnlock);
+      window.removeEventListener('pointerdown', requestOnFirstTap, true);
     };
   }, []);
 
@@ -359,11 +331,10 @@ export default function WaiterDashboard() {
   useEffect(() => {
     if (needsWaiterAcceptanceCount === 0) {
       stopContinuousAlarm();
-      setAlarmBlocked(false);
       return;
     }
 
-    startContinuousAlarm((blocked) => setAlarmBlocked(Boolean(blocked)));
+    startContinuousAlarm();
     return () => stopContinuousAlarm();
   }, [needsWaiterAcceptanceCount]);
 
@@ -384,61 +355,6 @@ export default function WaiterDashboard() {
       onTabChange={setActiveSection}
       notificationTrigger={notifTick}
     >
-      {/* Mobile Phone Sound & Push Alert Activation Strip */}
-      <div className="mb-4 p-3 rounded-2xl bg-white border border-[#b7a89a]/50 flex flex-wrap items-center justify-between gap-3 shadow-xs">
-        <div className="flex items-center gap-2.5 min-w-0">
-          <div
-            className={`w-9 h-9 rounded-xl flex items-center justify-center shrink-0 ${
-              notifPermission === 'granted' && audioReady
-                ? 'bg-emerald-100 text-emerald-700'
-                : 'bg-[#FFF4DF] text-[#722f37]'
-            }`}
-          >
-            <FiVolume2 className="w-4 h-4" />
-          </div>
-          <div className="min-w-0">
-            <p className="text-xs font-bold text-[#35251E] flex items-center gap-2 flex-wrap">
-              <span>
-                {notifPermission === 'granted' && audioReady
-                  ? 'Phone Notifications & Alert Beep Active'
-                  : 'Tap to Enable Phone Sound Beep & Mobile Notifications'}
-              </span>
-              {needsWaiterAcceptanceCount > 0 && (
-                <span className="px-2 py-0.5 rounded-full bg-red-600 text-white text-[10px] font-bold animate-pulse">
-                  Ringing ({needsWaiterAcceptanceCount} pending acceptance)
-                </span>
-              )}
-            </p>
-            <p className="text-[11px] text-[#5c4b43] truncate">
-              {alarmBlocked && needsWaiterAcceptanceCount > 0
-                ? 'Browser paused sound autoplay — tap Enable Phone Alerts to ring continuously!'
-                : 'Loops continuous beep sound until waiter accepts every call or ready order.'}
-            </p>
-          </div>
-        </div>
-        <button
-          type="button"
-          onClick={async () => {
-            await handleEnablePhoneAlerts();
-            if (needsWaiterAcceptanceCount > 0) {
-              startContinuousAlarm((blocked) => setAlarmBlocked(Boolean(blocked)));
-            }
-          }}
-          className={`px-3.5 py-2 rounded-xl text-xs font-semibold inline-flex items-center gap-1.5 shrink-0 ${
-            alarmBlocked && needsWaiterAcceptanceCount > 0
-              ? 'bg-red-600 hover:bg-red-700 text-white animate-pulse'
-              : 'bg-[#722f37] hover:bg-[#592128] text-[#e8dcc6]'
-          }`}
-        >
-          <FiBell className="w-3.5 h-3.5" />
-          {alarmBlocked && needsWaiterAcceptanceCount > 0
-            ? 'Tap to Ring Alarm!'
-            : notifPermission === 'granted' && audioReady
-            ? 'Test Beep'
-            : 'Enable Phone Alerts'}
-        </button>
-      </div>
-
       {/* Prominent Incoming Customer Call Alert Popup */}
       <AnimatePresence>
         {liveCallAlert && (
