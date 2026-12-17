@@ -84,6 +84,10 @@ const tableSchema = new mongoose.Schema(
       type: Date,
       default: null,
     },
+    sessionResetAt: {
+      type: Date,
+      default: null,
+    },
     isActive: {
       type: Boolean,
       default: true,

@@ -4,6 +4,7 @@ import { ApiError, asyncHandler } from '../middleware/errorHandler.js';
 import { dispatchNotification } from '../services/notificationService.js';
 import { emitToRoom } from '../sockets/index.js';
 import { createInvoiceForOrder } from '../services/invoiceService.js';
+import { resetTableAfterOverallPayment } from '../services/tableSessionService.js';
 
 export const getKitchenOrders = asyncHandler(async (req, res) => {
   const filter = { restaurantId: req.tenantId };
@@ -60,7 +61,7 @@ export const updateOrderStatus = asyncHandler(async (req, res) => {
 
   await order.save();
 
-  // If completed and paid, free the table or keep until cleared
+  // If completed and overall table bill is paid, free & reset the table
   if (status === 'completed') {
     const activeRemaining = await Order.countDocuments({
       restaurantId: order.restaurantId,
@@ -68,9 +69,9 @@ export const updateOrderStatus = asyncHandler(async (req, res) => {
       status: { $in: ['new', 'accepted', 'preparing', 'ready', 'served'] },
     });
     if (activeRemaining === 0 && order.paymentStatus === 'paid') {
-      await Table.findByIdAndUpdate(order.tableId, {
-        status: 'available',
-        activeOrderId: null,
+      await resetTableAfterOverallPayment({
+        restaurantId: order.restaurantId,
+        tableId: order.tableId,
       });
     }
   }

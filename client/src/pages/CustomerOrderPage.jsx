@@ -68,12 +68,12 @@ export default function CustomerOrderPage() {
   const [menuItems, setMenuItems] = useState([]);
   const [reviews, setReviews] = useState([]);
 
-  const [sessionId] = useState(() => {
-    const key = `tf_session_${restaurantSlug}_${tableId}`;
-    let existing = localStorage.getItem(key);
+  const sessionStorageKey = `tf_session_${restaurantSlug}_${tableId}`;
+  const [sessionId, setSessionId] = useState(() => {
+    let existing = localStorage.getItem(sessionStorageKey);
     if (!existing) {
       existing = `sess_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`;
-      localStorage.setItem(key, existing);
+      localStorage.setItem(sessionStorageKey, existing);
     }
     return existing;
   });
@@ -154,6 +154,30 @@ export default function CustomerOrderPage() {
 
   // Review Modal
   const [reviewOpen, setReviewOpen] = useState(false);
+
+  const rotateCustomerTableSession = (updatedTable = null, announce = false) => {
+    const freshSess = `sess_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`;
+    localStorage.setItem(sessionStorageKey, freshSess);
+    setSessionId(freshSess);
+    setSessionOrders([]);
+    setServiceRequests([]);
+    setLatestInvoice(null);
+    setInvoicesByOrderId({});
+    setTpinStatus('idle');
+    setReceivedTpin('');
+    setTpinDigits(['', '', '', '']);
+    lastAnnouncedTpinRef.current = '';
+    setTable((prev) =>
+      updatedTable || (prev ? { ...prev, status: 'available', activeOrderId: null, tpinStatus: 'none' } : prev)
+    );
+    if (announce) {
+      addToast({
+        title: `Table ${table?.tableNumber || ''} Paid & Reset`,
+        message: 'Overall bill settled. Table is now empty and history has been reset.',
+        type: 'success',
+      });
+    }
+  };
   const [reviewForm, setReviewForm] = useState({
     customerName: '',
     rating: 5,
@@ -189,8 +213,9 @@ export default function CustomerOrderPage() {
         if (inv?.orderId) invMap[String(inv.orderId)] = inv;
       }
       setInvoicesByOrderId(invMap);
-      if (sessRes.data.invoices?.[0]) {
-        setLatestInvoice(sessRes.data.invoices[0]);
+      setLatestInvoice(sessRes.data.invoices?.[0] || null);
+      if (sessRes.data.tableStatus) {
+        setTable((prev) => (prev ? { ...prev, status: sessRes.data.tableStatus } : prev));
       }
       if (sessRes.data.tableTpin) {
         syncTableTpinState(sessRes.data.tableTpin, false);
@@ -234,8 +259,9 @@ export default function CustomerOrderPage() {
           if (inv?.orderId) invMap[String(inv.orderId)] = inv;
         }
         setInvoicesByOrderId(invMap);
-        if (sessRes.data.invoices?.[0]) {
-          setLatestInvoice(sessRes.data.invoices[0]);
+        setLatestInvoice(sessRes.data.invoices?.[0] || null);
+        if (sessRes.data.tableStatus) {
+          setTable((prev) => (prev ? { ...prev, status: sessRes.data.tableStatus } : prev));
         }
         if (sessRes.data.tableTpin) {
           syncTableTpinState(sessRes.data.tableTpin, tpinModalOpen);
@@ -291,6 +317,10 @@ export default function CustomerOrderPage() {
     };
 
     const onPaymentSuccess = (payload) => {
+      if (payload?.tableReset) {
+        rotateCustomerTableSession(payload.table, true);
+        return;
+      }
       if (payload?.order) {
         setSessionOrders((prev) =>
           prev.map((o) => (o._id === payload.order._id ? payload.order : o))
@@ -299,6 +329,10 @@ export default function CustomerOrderPage() {
       if (payload?.invoice) {
         setLatestInvoice(payload.invoice);
       }
+    };
+
+    const onTableReset = (payload) => {
+      rotateCustomerTableSession(payload?.table, true);
     };
 
     const onTpinSent = (payload) => {
@@ -327,6 +361,7 @@ export default function CustomerOrderPage() {
     socket.on('request:accepted', onRequestUpdate);
     socket.on('request:updated', onRequestUpdate);
     socket.on('payment:success', onPaymentSuccess);
+    socket.on('table:reset', onTableReset);
     socket.on('tpin:sent', onTpinSent);
 
     return () => {
@@ -341,6 +376,7 @@ export default function CustomerOrderPage() {
       socket.off('request:accepted', onRequestUpdate);
       socket.off('request:updated', onRequestUpdate);
       socket.off('payment:success', onPaymentSuccess);
+      socket.off('table:reset', onTableReset);
       socket.off('tpin:sent', onTpinSent);
     };
   }, [restaurant?._id, table?._id]);
@@ -606,13 +642,42 @@ export default function CustomerOrderPage() {
     };
   }, [cart, restaurant]);
 
+  const unpaidSittingOrders = useMemo(
+    () => sessionOrders.filter((o) => o.status !== 'cancelled' && o.paymentStatus !== 'paid'),
+    [sessionOrders]
+  );
+
+  const overallBillSummary = useMemo(() => {
+    const subtotal = unpaidSittingOrders.reduce((s, o) => s + Number(o.subtotalINR || 0), 0);
+    const taxes = unpaidSittingOrders.reduce(
+      (s, o) => s + Number(o.taxAmountINR || 0) + Number(o.serviceChargeINR || 0),
+      0
+    );
+    const total = unpaidSittingOrders.reduce((s, o) => s + Number(o.totalAmountINR || 0), 0);
+    return {
+      count: unpaidSittingOrders.length,
+      subtotal: Number(subtotal.toFixed(2)),
+      taxes: Number(taxes.toFixed(2)),
+      total: Number(total.toFixed(2)),
+    };
+  }, [unpaidSittingOrders]);
+
   const requestFreshTpin = async () => {
     try {
       setRequestingTpin(true);
-      setTpinStatus('requested');
-      setReceivedTpin('');
-      lastAnnouncedTpinRef.current = '';
-      await api.post(`/public/restaurant/${restaurantSlug}/table/${tableId}/tpin/request`);
+      const { data } = await api.post(
+        `/public/restaurant/${restaurantSlug}/table/${tableId}/tpin/request`
+      );
+      if (data?.tpinStatus === 'sent' && data?.tpinCode) {
+        const code = String(data.tpinCode);
+        setTpinStatus('sent');
+        setReceivedTpin(code);
+        lastAnnouncedTpinRef.current = code;
+      } else {
+        setTpinStatus('requested');
+        setReceivedTpin('');
+        lastAnnouncedTpinRef.current = '';
+      }
     } catch (err) {
       addToast({
         title: 'TPIN Request Failed',
@@ -716,18 +781,23 @@ export default function CustomerOrderPage() {
       setCartOpen(false);
       setTpinModalOpen(false);
       setTpinDigits(['', '', '', '']);
-      setTpinStatus('idle');
-      setReceivedTpin('');
-      lastAnnouncedTpinRef.current = '';
+      // Retain active table TPIN until overall bill payment is done
+      setTpinStatus('sent');
+      if (data.table?.tpinCode) {
+        setReceivedTpin(String(data.table.tpinCode));
+      }
       setSessionOrders((prev) => {
         if (prev.some((o) => o._id === data.order._id)) return prev;
         return [data.order, ...prev];
       });
+      if (data.table) {
+        setTable((prev) => (prev ? { ...prev, ...data.table } : data.table));
+      }
       setActiveTab('orders');
       playNotificationChime('order');
       addToast({
         title: `Order ${data.order.orderNumber} Sent to Kitchen!`,
-        message: 'TPIN verified. Track preparation live right here.',
+        message: 'TPIN verified. Same table TPIN remains active until overall bill payment.',
         type: 'success',
       });
     } catch (err) {
@@ -799,7 +869,40 @@ export default function CustomerOrderPage() {
       const { data } = await api.post(`/public/orders/${order._id}/pay/initiate`, {
         method: 'razorpay',
       });
-      setRazorpayModalData({ order, razorpayOrder: data.razorpayOrder });
+      setRazorpayModalData({
+        mode: 'single',
+        order,
+        totalAmountINR: order.totalAmountINR,
+        title: `Order ${order.orderNumber}`,
+        razorpayOrder: data.razorpayOrder,
+      });
+    } catch (err) {
+      addToast({
+        title: 'Payment Initialization Failed',
+        message: err.response?.data?.message || 'Try again.',
+        type: 'error',
+      });
+    } finally {
+      setPaymentProcessing(false);
+    }
+  };
+
+  const startOverallRazorpayPayment = async () => {
+    if (unpaidSittingOrders.length === 0) return;
+    try {
+      setPaymentProcessing(true);
+      const { data } = await api.post(
+        `/public/restaurant/${restaurantSlug}/table/${tableId}/pay/initiate`,
+        { method: 'razorpay' }
+      );
+      setRazorpayModalData({
+        mode: 'overall',
+        totalAmountINR: data.totalAmountINR,
+        title: `Table ${table?.tableNumber} Overall Bill (${data.unpaidCount} order${
+          data.unpaidCount > 1 ? 's' : ''
+        })`,
+        razorpayOrder: data.razorpayOrder,
+      });
     } catch (err) {
       addToast({
         title: 'Payment Initialization Failed',
@@ -819,34 +922,52 @@ export default function CustomerOrderPage() {
       const rzpPayId = `pay_sim_${Date.now().toString(36)}`;
       const rzpSig = `sim_sig_${rzpOrderId}_${rzpPayId}`;
 
-      const { data } = await api.post(
-        `/public/orders/${razorpayModalData.order._id}/pay/verify`,
-        {
-          razorpayOrderId: rzpOrderId,
-          razorpayPaymentId: rzpPayId,
-          razorpaySignature: rzpSig,
-        }
-      );
+      const endpoint =
+        razorpayModalData.mode === 'overall'
+          ? `/public/restaurant/${restaurantSlug}/table/${tableId}/pay/verify`
+          : `/public/orders/${razorpayModalData.order._id}/pay/verify`;
 
-      setSessionOrders((prev) =>
-        prev.map((o) => (o._id === data.order._id ? data.order : o))
-      );
-      if (data.invoice) {
-        setLatestInvoice(data.invoice);
-        setInvoicesByOrderId((prev) => ({
-          ...prev,
-          [String(data.order._id)]: data.invoice,
-        }));
-      }
+      const { data } = await api.post(endpoint, {
+        razorpayOrderId: rzpOrderId,
+        razorpayPaymentId: rzpPayId,
+        razorpaySignature: rzpSig,
+      });
+
+      const finalOrder = data.order || data.orders?.[data.orders.length - 1] || null;
+      const finalInvoice = data.invoice || data.invoices?.[data.invoices.length - 1] || null;
+
       setRazorpayModalData(null);
       playNotificationChime('order');
-      addToast({
-        title: 'Payment Successful! Bill Generated',
-        message: `Paid ${formatINR(data.order.totalAmountINR)} via Razorpay. Your GST bill is ready.`,
-        type: 'success',
-      });
-      if (data.invoice) {
-        setViewingBill({ order: data.order, invoice: data.invoice });
+
+      if (finalInvoice) {
+        setViewingBill({ order: finalOrder, invoice: finalInvoice });
+      }
+
+      if (data.tableReset) {
+        rotateCustomerTableSession(data.table, false);
+        addToast({
+          title: 'Overall Bill Paid • Table Empty & Reset',
+          message: `Paid ${formatINR(
+            data.totalAmountINR || finalOrder?.totalAmountINR || razorpayModalData.totalAmountINR
+          )}. Your GST bill is ready and table history has been reset.`,
+          type: 'success',
+        });
+      } else if (finalOrder) {
+        setSessionOrders((prev) =>
+          prev.map((o) => (o._id === finalOrder._id ? finalOrder : o))
+        );
+        if (finalInvoice) {
+          setLatestInvoice(finalInvoice);
+          setInvoicesByOrderId((prev) => ({
+            ...prev,
+            [String(finalOrder._id)]: finalInvoice,
+          }));
+        }
+        addToast({
+          title: 'Order Payment Successful!',
+          message: `Paid ${formatINR(finalOrder.totalAmountINR)} via Razorpay. Pay remaining unpaid orders to reset the table.`,
+          type: 'success',
+        });
       }
     } catch (err) {
       addToast({
@@ -865,25 +986,69 @@ export default function CustomerOrderPage() {
       const { data } = await api.post(`/public/orders/${order._id}/pay/initiate`, {
         method: 'cash',
       });
-      setSessionOrders((prev) =>
-        prev.map((o) => (o._id === data.order._id ? data.order : o))
-      );
       if (data.invoice) {
-        setLatestInvoice(data.invoice);
-        setInvoicesByOrderId((prev) => ({
-          ...prev,
-          [String(data.order._id)]: data.invoice,
-        }));
         setViewingBill({ order: data.order, invoice: data.invoice });
       }
+      if (data.tableReset) {
+        rotateCustomerTableSession(data.table, false);
+        addToast({
+          title: 'Overall Bill Settled (Cash) • Table Reset',
+          message: 'Bill generated. Table is now empty and history has been reset.',
+          type: 'success',
+        });
+      } else {
+        setSessionOrders((prev) =>
+          prev.map((o) => (o._id === data.order._id ? data.order : o))
+        );
+        if (data.invoice) {
+          setLatestInvoice(data.invoice);
+          setInvoicesByOrderId((prev) => ({
+            ...prev,
+            [String(data.order._id)]: data.invoice,
+          }));
+        }
+        addToast({
+          title: 'Cash Settlement Recorded',
+          message: 'Bill generated. Settle remaining unpaid orders to empty and reset table.',
+          type: 'success',
+        });
+      }
+    } catch (err) {
       addToast({
-        title: 'Cash Settlement Recorded',
-        message: 'Bill generated. A waiter will collect cash at your table.',
+        title: 'Could not settle bill',
+        message: err.response?.data?.message || 'Try again.',
+        type: 'error',
+      });
+    } finally {
+      setPaymentProcessing(false);
+    }
+  };
+
+  const settleOverallCashPayment = async () => {
+    if (unpaidSittingOrders.length === 0) return;
+    try {
+      setPaymentProcessing(true);
+      const { data } = await api.post(
+        `/public/restaurant/${restaurantSlug}/table/${tableId}/pay/initiate`,
+        { method: 'cash' }
+      );
+      const finalOrder = data.orders?.[data.orders.length - 1] || null;
+      const finalInvoice = data.invoices?.[data.invoices.length - 1] || null;
+      if (finalInvoice) {
+        setViewingBill({ order: finalOrder, invoice: finalInvoice });
+      }
+      if (data.tableReset) {
+        rotateCustomerTableSession(data.table, false);
+      }
+      playNotificationChime('order');
+      addToast({
+        title: 'Overall Bill Settled • Table Empty & Reset',
+        message: `Total ${formatINR(data.totalAmountINR)} settled via Cash. Table history has been reset.`,
         type: 'success',
       });
     } catch (err) {
       addToast({
-        title: 'Could not settle bill',
+        title: 'Could not settle overall bill',
         message: err.response?.data?.message || 'Try again.',
         type: 'error',
       });
@@ -1489,6 +1654,60 @@ export default function CustomerOrderPage() {
                 <FiRefreshCw className="w-3.5 h-3.5" /> Refresh
               </button>
             </div>
+
+            {unpaidSittingOrders.length > 0 && (
+              <div className="bg-gradient-to-br from-[#722f37] to-[#592128] text-[#e8dcc6] rounded-2xl p-4 sm:p-5 shadow-wine space-y-3">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div>
+                    <p className="text-[10px] uppercase tracking-[0.18em] text-[#D5A64A] font-bold">
+                      Table {table.tableNumber} • Overall Unpaid Bill ({overallBillSummary.count} Order
+                      {overallBillSummary.count > 1 ? 's' : ''})
+                    </p>
+                    <h3 className="font-serif text-xl sm:text-2xl font-bold text-white mt-0.5">
+                      {formatINR(overallBillSummary.total)}
+                    </h3>
+                    <p className="text-[11px] text-[#e8dcc6]/80">
+                      Subtotal {formatINR(overallBillSummary.subtotal)} + GST & Service{' '}
+                      {formatINR(overallBillSummary.taxes)}
+                    </p>
+                  </div>
+                  {receivedTpin && (
+                    <div className="px-3 py-1.5 rounded-xl bg-white/10 border border-white/20 text-right">
+                      <p className="text-[9px] uppercase tracking-wider text-[#e8dcc6]/75 font-semibold">
+                        Active Table TPIN
+                      </p>
+                      <p className="font-mono text-base font-extrabold text-[#D5A64A] tracking-widest">
+                        {receivedTpin}
+                      </p>
+                    </div>
+                  )}
+                </div>
+
+                <p className="text-[11px] text-[#e8dcc6]/85">
+                  The same TPIN applies to all orders for Table {table.tableNumber}. Paying the overall bill settles all unpaid orders, empties the table, and resets table history.
+                </p>
+
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                  <button
+                    type="button"
+                    onClick={startOverallRazorpayPayment}
+                    disabled={paymentProcessing}
+                    className="w-full py-3 px-4 rounded-xl bg-[#D5A64A] hover:bg-[#c5963a] text-[#35251E] font-bold text-xs sm:text-sm inline-flex items-center justify-center gap-2 transition disabled:opacity-60"
+                  >
+                    <FiCreditCard className="w-4 h-4" />
+                    Pay Overall Bill Online • {formatINR(overallBillSummary.total)}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={settleOverallCashPayment}
+                    disabled={paymentProcessing}
+                    className="w-full py-3 px-4 rounded-xl bg-white/15 hover:bg-white/25 text-[#FFFDF8] border border-white/25 font-semibold text-xs sm:text-sm transition disabled:opacity-60"
+                  >
+                    Settle Overall Bill (Cash)
+                  </button>
+                </div>
+              </div>
+            )}
 
             {sessionOrders.length === 0 ? (
               <div className="bg-white border border-[#b7a89a]/40 rounded-2xl p-8 text-center">
@@ -2442,7 +2661,7 @@ export default function CustomerOrderPage() {
               <div className="min-w-0">
                 <p className="text-xs opacity-80 truncate">{restaurant.name}</p>
                 <p className="font-serif text-base sm:text-lg font-bold">
-                  Order {razorpayModalData.order.orderNumber}
+                  {razorpayModalData.title || `Order ${razorpayModalData.order?.orderNumber}`}
                 </p>
                 <p className="text-[11px] opacity-75 truncate">
                   RZP ID: {razorpayModalData.razorpayOrder.id}
@@ -2451,7 +2670,7 @@ export default function CustomerOrderPage() {
               <div className="text-right shrink-0">
                 <p className="text-xs opacity-80">Amount</p>
                 <p className="text-xl sm:text-2xl font-bold text-[#D5A64A]">
-                  {formatINR(razorpayModalData.order.totalAmountINR)}
+                  {formatINR(razorpayModalData.totalAmountINR ?? razorpayModalData.order?.totalAmountINR)}
                 </p>
               </div>
             </div>
@@ -2477,7 +2696,9 @@ export default function CustomerOrderPage() {
               <FiCheckCircle className="w-4 h-4" />
               {paymentProcessing
                 ? 'Verifying Signature...'
-                : `Authorize & Pay ${formatINR(razorpayModalData.order.totalAmountINR)}`}
+                : `Authorize & Pay ${formatINR(
+                    razorpayModalData.totalAmountINR ?? razorpayModalData.order?.totalAmountINR
+                  )}`}
             </button>
           </div>
         )}
@@ -2803,7 +3024,7 @@ export default function CustomerOrderPage() {
                       className="text-[11px] font-semibold text-[#722f37] hover:underline inline-flex items-center gap-1 disabled:opacity-50"
                     >
                       <FiRefreshCw className={`w-3 h-3 ${requestingTpin ? 'animate-spin' : ''}`} />
-                      New TPIN
+                      {tpinStatus === 'sent' ? 'Same PIN Until Paid' : 'Resend Request'}
                     </button>
                   </label>
 

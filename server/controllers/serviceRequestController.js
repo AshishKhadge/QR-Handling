@@ -34,12 +34,20 @@ export const getWaiterDashboardData = asyncHandler(async (req, res) => {
   );
   const assignedTables = assignment?.tableIds?.length ? assignment.tableIds : directTables;
 
+  const resetByTableId = new Map(
+    allTables.map((t) => [String(t._id), t.sessionResetAt ? new Date(t.sessionResetAt) : null])
+  );
+  const afterTableReset = (doc) => {
+    const resetAt = resetByTableId.get(String(doc.tableId));
+    return !resetAt || new Date(doc.createdAt) > resetAt;
+  };
+
   res.json({
     success: true,
     assignedTables,
     allTables,
-    requests,
-    activeOrders,
+    requests: requests.filter(afterTableReset),
+    activeOrders: activeOrders.filter(afterTableReset),
   });
 });
 
@@ -72,12 +80,20 @@ export const getReceptionistDashboardData = asyncHandler(async (req, res) => {
       .limit(20),
   ]);
 
+  const resetByTableId = new Map(
+    tables.map((t) => [String(t._id), t.sessionResetAt ? new Date(t.sessionResetAt) : null])
+  );
+  const afterTableReset = (doc) => {
+    const resetAt = resetByTableId.get(String(doc.tableId));
+    return !resetAt || new Date(doc.createdAt) > resetAt;
+  };
+
   res.json({
     success: true,
     tables,
-    requests,
+    requests: requests.filter(afterTableReset),
     waiters,
-    activeOrders,
+    activeOrders: activeOrders.filter(afterTableReset),
     recentBills,
   });
 });
@@ -261,21 +277,16 @@ export const generateOrSendTableTpin = asyncHandler(async (req, res) => {
   if (!table) throw new ApiError(404, 'Table not found');
 
   const now = new Date();
-  const isExpired = table.tpinExpiresAt && new Date(table.tpinExpiresAt) < now;
 
-  if (
-    regenerate ||
-    !table.tpinCode ||
-    !['requested', 'sent'].includes(table.tpinStatus) ||
-    isExpired
-  ) {
+  // Keep the same table TPIN for the sitting until overall bill payment is done
+  if (!table.tpinCode || !['requested', 'sent'].includes(table.tpinStatus)) {
     table.tpinCode = String(crypto.randomInt(1000, 10000));
     table.tpinRequestedAt = table.tpinRequestedAt || now;
   }
 
   table.tpinStatus = 'sent';
   table.tpinSentAt = now;
-  table.tpinExpiresAt = new Date(now.getTime() + 15 * 60 * 1000);
+  table.tpinExpiresAt = null;
   await table.save();
 
   const populatedTable = await Table.findById(table._id)

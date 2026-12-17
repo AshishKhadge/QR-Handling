@@ -5,12 +5,14 @@ import {
   getTableOrderingContext,
   getTableSessionOrdersAndRequests,
   initiateOrderPayment,
+  initiateTableOverallPayment,
   requestTableTpin,
   resolveQrToken,
   submitCustomerOrder,
   submitCustomerReview,
   submitServiceRequest,
   verifyOrderPayment,
+  verifyTableOverallPayment,
 } from '../controllers/publicController.js';
 import { requireFields } from '../middleware/validate.js';
 
@@ -24,6 +26,12 @@ router.get('/restaurant/:restaurantSlug/table/:tableId', getTableOrderingContext
 router.get('/restaurant/:restaurantSlug/table/:tableId/session', getTableSessionOrdersAndRequests);
 router.post('/restaurant/:restaurantSlug/table/:tableId/tpin/request', requestTableTpin);
 router.post('/restaurant/:restaurantSlug/table/:tableId/orders', submitCustomerOrder);
+router.post('/restaurant/:restaurantSlug/table/:tableId/pay/initiate', initiateTableOverallPayment);
+router.post(
+  '/restaurant/:restaurantSlug/table/:tableId/pay/verify',
+  requireFields(['razorpayOrderId', 'razorpayPaymentId', 'razorpaySignature']),
+  verifyTableOverallPayment
+);
 router.post(
   '/restaurant/:restaurantSlug/table/:tableId/service-requests',
   requireFields(['type']),

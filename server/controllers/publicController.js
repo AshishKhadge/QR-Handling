@@ -20,6 +20,10 @@ import { createRazorpayOrder, verifyRazorpaySignature } from '../config/razorpay
 import { createInvoiceForOrder } from '../services/invoiceService.js';
 import { emitToRoom } from '../sockets/index.js';
 import { evaluateSubscriptionAccess } from '../utils/subscriptionGuard.js';
+import {
+  getTableSittingOrderFilter,
+  resetTableAfterOverallPayment,
+} from '../services/tableSessionService.js';
 
 const assertCustomerSubscriptionActive = async (restaurantOrId) => {
   const restaurantId = restaurantOrId?._id || restaurantOrId;
@@ -159,16 +163,24 @@ export const getTableSessionOrdersAndRequests = asyncHandler(async (req, res) =>
     restaurantId: restaurant._id,
     tableId: table._id,
   };
+  if (table.sessionResetAt) {
+    orderQuery.createdAt = { $gt: table.sessionResetAt };
+  }
   if (sessionId) {
     orderQuery.sessionId = sessionId;
   }
 
+  const requestQuery = {
+    restaurantId: restaurant._id,
+    tableId: table._id,
+  };
+  if (table.sessionResetAt) {
+    requestQuery.createdAt = { $gt: table.sessionResetAt };
+  }
+
   const [orders, serviceRequests] = await Promise.all([
     Order.find(orderQuery).sort({ createdAt: -1 }).limit(25),
-    ServiceRequest.find({
-      restaurantId: restaurant._id,
-      tableId: table._id,
-    })
+    ServiceRequest.find(requestQuery)
       .sort({ createdAt: -1 })
       .limit(15),
   ]);
@@ -199,6 +211,8 @@ export const getTableSessionOrdersAndRequests = asyncHandler(async (req, res) =>
     orders,
     serviceRequests,
     invoices,
+    tableStatus: table.status,
+    sessionResetAt: table.sessionResetAt || null,
     tableTpin: {
       status: table.tpinStatus || 'none',
       code: isTpinActive ? table.tpinCode : '',
@@ -220,16 +234,34 @@ export const requestTableTpin = asyncHandler(async (req, res) => {
     : await Table.findOne({ _id: tableId, restaurantId: restaurant._id });
   if (!table) throw new ApiError(404, 'Table not found');
 
-  const generatedPin = String(crypto.randomInt(1000, 10000));
   const now = new Date();
-  const expiresAt = new Date(now.getTime() + 15 * 60 * 1000);
+  const hasActivePin =
+    Boolean(table.tpinCode) && ['requested', 'sent'].includes(table.tpinStatus);
 
-  table.tpinCode = generatedPin;
-  table.tpinStatus = 'requested';
-  table.tpinRequestedAt = now;
-  table.tpinSentAt = null;
-  table.tpinExpiresAt = expiresAt;
-  await table.save();
+  // Keep the exact same TPIN for this table until overall bill payment is done
+  if (hasActivePin && table.tpinStatus === 'sent') {
+    return res.json({
+      success: true,
+      tableNumber: table.tableNumber,
+      tpinStatus: 'sent',
+      tpinCode: table.tpinCode,
+      expiresAt: null,
+      reused: true,
+    });
+  }
+
+  const generatedPin = hasActivePin ? table.tpinCode : String(crypto.randomInt(1000, 10000));
+  if (!hasActivePin) {
+    if (table.status === 'available') {
+      table.sessionResetAt = now;
+    }
+    table.tpinCode = generatedPin;
+    table.tpinStatus = 'requested';
+    table.tpinRequestedAt = now;
+    table.tpinSentAt = null;
+    table.tpinExpiresAt = null;
+    await table.save();
+  }
 
   const payload = {
     table,
@@ -237,7 +269,7 @@ export const requestTableTpin = asyncHandler(async (req, res) => {
     tableNumber: table.tableNumber,
     tpinCode: generatedPin,
     tpinStatus: 'requested',
-    expiresAt,
+    expiresAt: null,
   };
 
   await dispatchNotification({
@@ -261,7 +293,8 @@ export const requestTableTpin = asyncHandler(async (req, res) => {
     success: true,
     tableNumber: table.tableNumber,
     tpinStatus: 'requested',
-    expiresAt,
+    expiresAt: null,
+    reused: hasActivePin,
   });
 });
 
@@ -430,13 +463,12 @@ export const submitCustomerOrder = asyncHandler(async (req, res) => {
     assignedWaiterId,
   });
 
-  // Mark table occupied and consume single-use TPIN
+  // Mark table occupied and retain the same TPIN until overall bill payment is settled
   table.status = 'occupied';
   table.activeOrderId = order._id;
   table.currentSessionId = effectiveSessionId;
-  table.tpinStatus = 'verified';
-  table.tpinCode = '';
-  table.tpinSentAt = null;
+  table.tpinStatus = 'sent';
+  table.tpinSentAt = table.tpinSentAt || new Date();
   table.tpinExpiresAt = null;
   await table.save();
 
@@ -605,6 +637,10 @@ export const initiateOrderPayment = asyncHandler(async (req, res) => {
     await order.save();
 
     const invoice = await createInvoiceForOrder({ order, payment });
+    const resetResult = await resetTableAfterOverallPayment({
+      restaurantId: order.restaurantId,
+      tableId: order.tableId,
+    });
 
     await dispatchNotification({
       restaurantId: order.restaurantId,
@@ -615,15 +651,41 @@ export const initiateOrderPayment = asyncHandler(async (req, res) => {
       type: 'payment_success',
       title: `Cash Payment Settled • Table ${order.tableNumber}`,
       message: `Order ${order.orderNumber} paid ₹${order.totalAmountINR} via Cash`,
-      payload: { order, payment, invoice },
+      payload: {
+        order,
+        payment,
+        invoice,
+        table: resetResult.table,
+        tableReset: resetResult.tableReset,
+      },
       eventKey: `payment_cash:${order._id}`,
       socketEvent: 'payment:success',
     });
 
-    emitToRoom(`restaurant:${order.restaurantId}:receptionist`, 'payment:success', { order, payment, invoice });
-    emitToRoom(`table:${order.restaurantId}:${order.tableId}`, 'payment:success', { order, payment, invoice });
+    emitToRoom(`restaurant:${order.restaurantId}:receptionist`, 'payment:success', {
+      order,
+      payment,
+      invoice,
+      table: resetResult.table,
+      tableReset: resetResult.tableReset,
+    });
+    emitToRoom(`table:${order.restaurantId}:${order.tableId}`, 'payment:success', {
+      order,
+      payment,
+      invoice,
+      table: resetResult.table,
+      tableReset: resetResult.tableReset,
+    });
 
-    return res.json({ success: true, mode: 'cash', order, payment, invoice });
+    return res.json({
+      success: true,
+      mode: 'cash',
+      order,
+      payment,
+      invoice,
+      table: resetResult.table,
+      tableReset: resetResult.tableReset,
+    });
   }
 
   // Razorpay order creation (works in both live and built-in test simulation mode)
@@ -694,6 +756,10 @@ export const verifyOrderPayment = asyncHandler(async (req, res) => {
   await order.save();
 
   const invoice = await createInvoiceForOrder({ order, payment });
+  const resetResult = await resetTableAfterOverallPayment({
+    restaurantId: order.restaurantId,
+    tableId: order.tableId,
+  });
 
   await dispatchNotification({
     restaurantId: order.restaurantId,
@@ -704,20 +770,316 @@ export const verifyOrderPayment = asyncHandler(async (req, res) => {
     type: 'payment_success',
     title: `Online Payment Received • Table ${order.tableNumber}`,
     message: `Order ${order.orderNumber} paid ₹${order.totalAmountINR} via Razorpay`,
-    payload: { order, payment, invoice },
+    payload: {
+      order,
+      payment,
+      invoice,
+      table: resetResult.table,
+      tableReset: resetResult.tableReset,
+    },
     eventKey: `payment_rzp:${order._id}:${razorpayPaymentId}`,
     socketEvent: 'payment:success',
   });
 
-  emitToRoom(`restaurant:${order.restaurantId}:waiter`, 'payment:success', { order, payment, invoice });
-  emitToRoom(`restaurant:${order.restaurantId}:receptionist`, 'payment:success', { order, payment, invoice });
-  emitToRoom(`table:${order.restaurantId}:${order.tableId}`, 'payment:success', { order, payment, invoice });
+  emitToRoom(`restaurant:${order.restaurantId}:waiter`, 'payment:success', {
+    order,
+    payment,
+    invoice,
+    table: resetResult.table,
+    tableReset: resetResult.tableReset,
+  });
+  emitToRoom(`restaurant:${order.restaurantId}:receptionist`, 'payment:success', {
+    order,
+    payment,
+    invoice,
+    table: resetResult.table,
+    tableReset: resetResult.tableReset,
+  });
+  emitToRoom(`table:${order.restaurantId}:${order.tableId}`, 'payment:success', {
+    order,
+    payment,
+    invoice,
+    table: resetResult.table,
+    tableReset: resetResult.tableReset,
+  });
 
   res.json({
     success: true,
     order,
     payment,
     invoice,
+    table: resetResult.table,
+    tableReset: resetResult.tableReset,
+  });
+});
+
+export const initiateTableOverallPayment = asyncHandler(async (req, res) => {
+  const { restaurantSlug, tableId } = req.params;
+  const { method = 'razorpay' } = req.body || {};
+
+  const restaurant = await Restaurant.findOne({ slug: restaurantSlug.toLowerCase() });
+  if (!restaurant) throw new ApiError(404, 'Restaurant not found');
+  await assertCustomerSubscriptionActive(restaurant);
+
+  const table = /^\d+$/.test(tableId)
+    ? await Table.findOne({ restaurantId: restaurant._id, tableNumber: Number(tableId) })
+    : await Table.findOne({ _id: tableId, restaurantId: restaurant._id });
+  if (!table) throw new ApiError(404, 'Table not found');
+
+  const sittingFilter = getTableSittingOrderFilter(restaurant._id, table);
+  const unpaidOrders = await Order.find({
+    ...sittingFilter,
+    paymentStatus: { $ne: 'paid' },
+  }).sort({ createdAt: 1 });
+
+  if (!unpaidOrders.length) {
+    throw new ApiError(400, 'No unpaid orders remain for this table');
+  }
+
+  const totalAmountINR = Number(
+    unpaidOrders.reduce((sum, o) => sum + Number(o.totalAmountINR || 0), 0).toFixed(2)
+  );
+  const batchReceipt = `rcpt_tbl${table.tableNumber}_${Date.now().toString(36)}`;
+
+  if (method === 'cash') {
+    const settledOrders = [];
+    const invoices = [];
+
+    for (const ord of unpaidOrders) {
+      const payment = await Payment.create({
+        restaurantId: restaurant._id,
+        branchId: ord.branchId,
+        orderId: ord._id,
+        tableId: table._id,
+        tableNumber: table.tableNumber,
+        paymentCategory: 'order',
+        amountINR: ord.totalAmountINR,
+        method: 'cash',
+        status: 'captured',
+        receipt: `${batchReceipt}_${ord.orderNumber}`,
+        paidAt: new Date(),
+      });
+      ord.paymentStatus = 'paid';
+      ord.paymentMethod = 'cash';
+      await ord.save();
+      settledOrders.push(ord);
+      const inv = await createInvoiceForOrder({ order: ord, payment });
+      invoices.push(inv);
+    }
+
+    const latestOrder = settledOrders[settledOrders.length - 1];
+    const latestInvoice = invoices[invoices.length - 1];
+    const resetResult = await resetTableAfterOverallPayment({
+      restaurantId: restaurant._id,
+      tableId: table._id,
+    });
+
+    await dispatchNotification({
+      restaurantId: restaurant._id,
+      branchId: table.branchId,
+      recipientRole: 'receptionist',
+      tableId: table._id,
+      tableNumber: table.tableNumber,
+      type: 'payment_success',
+      title: `Overall Bill Settled (Cash) • Table ${table.tableNumber}`,
+      message: `${settledOrders.length} order(s) totaling ₹${totalAmountINR} paid via Cash. Table is now empty.`,
+      payload: {
+        order: latestOrder,
+        orders: settledOrders,
+        invoice: latestInvoice,
+        invoices,
+        table: resetResult.table,
+        tableReset: resetResult.tableReset,
+      },
+      eventKey: `payment_tbl_cash:${table._id}:${Date.now()}`,
+      socketEvent: 'payment:success',
+    });
+
+    emitToRoom(`restaurant:${restaurant._id}:waiter`, 'payment:success', {
+      order: latestOrder,
+      orders: settledOrders,
+      invoice: latestInvoice,
+      table: resetResult.table,
+      tableReset: resetResult.tableReset,
+    });
+    emitToRoom(`table:${restaurant._id}:${table._id}`, 'payment:success', {
+      order: latestOrder,
+      orders: settledOrders,
+      invoice: latestInvoice,
+      table: resetResult.table,
+      tableReset: resetResult.tableReset,
+    });
+
+    return res.json({
+      success: true,
+      mode: 'cash',
+      orders: settledOrders,
+      invoices,
+      totalAmountINR,
+      table: resetResult.table,
+      tableReset: resetResult.tableReset,
+    });
+  }
+
+  const rzpOrder = await createRazorpayOrder({
+    amountINR: totalAmountINR,
+    receipt: batchReceipt,
+    notes: {
+      restaurantId: String(restaurant._id),
+      tableId: String(table._id),
+      tableNumber: String(table.tableNumber),
+      orderCount: String(unpaidOrders.length),
+    },
+  });
+
+  await Promise.all(
+    unpaidOrders.map((ord) =>
+      Payment.create({
+        restaurantId: restaurant._id,
+        branchId: ord.branchId,
+        orderId: ord._id,
+        tableId: table._id,
+        tableNumber: table.tableNumber,
+        paymentCategory: 'order',
+        amountINR: ord.totalAmountINR,
+        method: 'razorpay',
+        status: 'created',
+        razorpayOrderId: rzpOrder.id,
+        receipt: `${batchReceipt}_${ord.orderNumber}`,
+      })
+    )
+  );
+
+  res.json({
+    success: true,
+    razorpayOrder: rzpOrder,
+    orderIds: unpaidOrders.map((o) => o._id),
+    totalAmountINR,
+    unpaidCount: unpaidOrders.length,
+  });
+});
+
+export const verifyTableOverallPayment = asyncHandler(async (req, res) => {
+  const { restaurantSlug, tableId } = req.params;
+  const { razorpayOrderId, razorpayPaymentId, razorpaySignature } = req.body;
+
+  const restaurant = await Restaurant.findOne({ slug: restaurantSlug.toLowerCase() });
+  if (!restaurant) throw new ApiError(404, 'Restaurant not found');
+
+  const table = /^\d+$/.test(tableId)
+    ? await Table.findOne({ restaurantId: restaurant._id, tableNumber: Number(tableId) })
+    : await Table.findOne({ _id: tableId, restaurantId: restaurant._id });
+  if (!table) throw new ApiError(404, 'Table not found');
+
+  const isValid = verifyRazorpaySignature({
+    razorpayOrderId,
+    razorpayPaymentId,
+    razorpaySignature,
+  });
+  if (!isValid) {
+    throw new ApiError(400, 'Payment signature verification failed');
+  }
+
+  const paymentDocs = await Payment.find({
+    restaurantId: restaurant._id,
+    tableId: table._id,
+    razorpayOrderId,
+  });
+
+  const targetOrderIds = paymentDocs.map((p) => p.orderId).filter(Boolean);
+  const unpaidOrders = targetOrderIds.length
+    ? await Order.find({ _id: { $in: targetOrderIds }, paymentStatus: { $ne: 'paid' } })
+    : await Order.find({
+        ...getTableSittingOrderFilter(restaurant._id, table),
+        paymentStatus: { $ne: 'paid' },
+      });
+
+  const now = new Date();
+  await Payment.updateMany(
+    { restaurantId: restaurant._id, tableId: table._id, razorpayOrderId },
+    {
+      $set: {
+        status: 'captured',
+        razorpayPaymentId,
+        razorpaySignature,
+        paidAt: now,
+      },
+    }
+  );
+
+  const settledOrders = [];
+  const invoices = [];
+  for (const ord of unpaidOrders) {
+    ord.paymentStatus = 'paid';
+    ord.paymentMethod = 'razorpay';
+    await ord.save();
+    settledOrders.push(ord);
+    const matchedPayment = paymentDocs.find((p) => String(p.orderId) === String(ord._id)) || null;
+    const inv = await createInvoiceForOrder({ order: ord, payment: matchedPayment });
+    invoices.push(inv);
+  }
+
+  const totalAmountINR = Number(
+    settledOrders.reduce((sum, o) => sum + Number(o.totalAmountINR || 0), 0).toFixed(2)
+  );
+  const latestOrder = settledOrders[settledOrders.length - 1] || null;
+  const latestInvoice = invoices[invoices.length - 1] || null;
+
+  const resetResult = await resetTableAfterOverallPayment({
+    restaurantId: restaurant._id,
+    tableId: table._id,
+  });
+
+  await dispatchNotification({
+    restaurantId: restaurant._id,
+    branchId: table.branchId,
+    recipientRole: 'restaurant_owner',
+    tableId: table._id,
+    tableNumber: table.tableNumber,
+    type: 'payment_success',
+    title: `Overall Bill Paid • Table ${table.tableNumber}`,
+    message: `${settledOrders.length} order(s) totaling ₹${totalAmountINR} paid via Razorpay. Table reset to available.`,
+    payload: {
+      order: latestOrder,
+      orders: settledOrders,
+      invoice: latestInvoice,
+      invoices,
+      table: resetResult.table,
+      tableReset: resetResult.tableReset,
+    },
+    eventKey: `payment_tbl_rzp:${table._id}:${razorpayPaymentId}`,
+    socketEvent: 'payment:success',
+  });
+
+  emitToRoom(`restaurant:${restaurant._id}:waiter`, 'payment:success', {
+    order: latestOrder,
+    orders: settledOrders,
+    invoice: latestInvoice,
+    table: resetResult.table,
+    tableReset: resetResult.tableReset,
+  });
+  emitToRoom(`restaurant:${restaurant._id}:receptionist`, 'payment:success', {
+    order: latestOrder,
+    orders: settledOrders,
+    invoice: latestInvoice,
+    table: resetResult.table,
+    tableReset: resetResult.tableReset,
+  });
+  emitToRoom(`table:${restaurant._id}:${table._id}`, 'payment:success', {
+    order: latestOrder,
+    orders: settledOrders,
+    invoice: latestInvoice,
+    table: resetResult.table,
+    tableReset: resetResult.tableReset,
+  });
+
+  res.json({
+    success: true,
+    orders: settledOrders,
+    invoices,
+    totalAmountINR,
+    table: resetResult.table,
+    tableReset: resetResult.tableReset,
   });
 });
 
