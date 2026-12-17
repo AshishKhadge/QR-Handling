@@ -286,7 +286,22 @@ export const requestTableTpin = asyncHandler(async (req, res) => {
     socketEvent: 'tpin:requested',
   });
 
+  await dispatchNotification({
+    restaurantId: restaurant._id,
+    branchId: table.branchId,
+    recipientRole: 'waiter',
+    tableId: table._id,
+    tableNumber: table.tableNumber,
+    type: 'tpin_requested',
+    title: `Table ${table.tableNumber} TPIN Requested: ${generatedPin}`,
+    message: `Customer at Table ${table.tableNumber} requested TPIN ${generatedPin} to place an order.`,
+    payload,
+    eventKey: `tpin_req_waiter:${table._id}:${now.getTime()}`,
+    socketEvent: 'tpin:requested',
+  });
+
   emitToRoom(`restaurant:${restaurant._id}:receptionist`, 'table:updated', { table });
+  emitToRoom(`restaurant:${restaurant._id}:waiter`, 'table:updated', { table });
   emitToRoom(`restaurant:${restaurant._id}:owner`, 'table:updated', { table });
 
   res.json({

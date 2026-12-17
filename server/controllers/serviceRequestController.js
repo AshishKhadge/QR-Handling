@@ -337,6 +337,8 @@ export const generateOrSendTableTpin = asyncHandler(async (req, res) => {
   });
 
   emitToRoom(`restaurant:${req.tenantId}:receptionist`, 'table:updated', { table: populatedTable });
+  emitToRoom(`restaurant:${req.tenantId}:waiter`, 'table:updated', { table: populatedTable });
+  emitToRoom(`restaurant:${req.tenantId}:waiter`, 'tpin:sent', payload);
   emitToRoom(`restaurant:${req.tenantId}:owner`, 'table:updated', { table: populatedTable });
 
   res.json({

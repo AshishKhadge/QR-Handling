@@ -62,7 +62,7 @@ router.patch(
 );
 router.post(
   '/tables/:tableId/tpin/send',
-  authorize('receptionist', 'restaurant_owner', 'manager'),
+  authorize('waiter', 'receptionist', 'restaurant_owner', 'manager'),
   generateOrSendTableTpin
 );
 router.get(

@@ -8,6 +8,7 @@ import {
   FiCheckCircle,
   FiClock,
   FiGrid,
+  FiKey,
   FiLock,
   FiPlay,
   FiRefreshCw,
@@ -41,8 +42,10 @@ export default function WaiterDashboard() {
 
   const [loading, setLoading] = useState(true);
   const [assignedTables, setAssignedTables] = useState([]);
+  const [allTables, setAllTables] = useState([]);
   const [requests, setRequests] = useState([]);
   const [activeOrders, setActiveOrders] = useState([]);
+  const [sendingTpinTableId, setSendingTpinTableId] = useState(null);
   const [isAvailable, setIsAvailable] = useState(user?.isAvailable ?? true);
   const [nowTick, setNowTick] = useState(Date.now());
   const [notifTick, setNotifTick] = useState(0);
@@ -145,6 +148,7 @@ export default function WaiterDashboard() {
       }
 
       setAssignedTables(data.assignedTables || []);
+      setAllTables(data.allTables || []);
       setRequests(incomingRequests);
       setActiveOrders(incomingOrders);
       if ('attendance' in data) {
@@ -288,6 +292,36 @@ export default function WaiterDashboard() {
       }
     };
 
+    const syncUpdatedTable = (updatedTbl) => {
+      if (!updatedTbl?._id) return;
+      const tid = String(updatedTbl._id);
+      setAllTables((prev) => prev.map((t) => (String(t._id) === tid ? { ...t, ...updatedTbl } : t)));
+      setAssignedTables((prev) =>
+        prev.map((t) => (String(t._id) === tid ? { ...t, ...updatedTbl } : t))
+      );
+    };
+
+    const onTableUpdated = (payload) => {
+      if (payload?.table) syncUpdatedTable(payload.table);
+    };
+
+    const onTpinRequested = (payload) => {
+      if (isDuplicateSocketEvent(payload?.eventId)) return;
+      if (payload?.table) syncUpdatedTable(payload.table);
+      setNotifTick((t) => t + 1);
+      playNotificationChime('default');
+      addToast({
+        title: `Table ${payload?.tableNumber} TPIN Requested`,
+        message: `Generated TPIN ${payload?.tpinCode}. Tap Send TPIN to forward it to Table ${payload?.tableNumber}.`,
+        type: 'warning',
+        duration: 8000,
+      });
+    };
+
+    const onTpinSent = (payload) => {
+      if (payload?.table) syncUpdatedTable(payload.table);
+    };
+
     socket.on('request:new', onRequestNew);
     socket.on('request:assigned', onRequestNew);
     socket.on('request:updated', onRequestUpdate);
@@ -296,6 +330,10 @@ export default function WaiterDashboard() {
     socket.on('order:new', onOrderReady);
     socket.on('order:status', onOrderReady);
     socket.on('attendance:otp-sent', onAttendanceOtpSent);
+    socket.on('table:updated', onTableUpdated);
+    socket.on('table:reset', onTableUpdated);
+    socket.on('tpin:requested', onTpinRequested);
+    socket.on('tpin:sent', onTpinSent);
 
     return () => {
       socket.off('connect', join);
@@ -307,6 +345,10 @@ export default function WaiterDashboard() {
       socket.off('order:new', onOrderReady);
       socket.off('order:status', onOrderReady);
       socket.off('attendance:otp-sent', onAttendanceOtpSent);
+      socket.off('table:updated', onTableUpdated);
+      socket.off('table:reset', onTableUpdated);
+      socket.off('tpin:requested', onTpinRequested);
+      socket.off('tpin:sent', onTpinSent);
     };
   }, [user?.restaurantId, user?._id]);
 
@@ -504,6 +546,38 @@ export default function WaiterDashboard() {
     }
   };
 
+  const handleSendTableTpin = async (tableId, regenerate = false) => {
+    try {
+      setSendingTpinTableId(tableId);
+      const { data } = await api.post(`/service-requests/tables/${tableId}/tpin/send`, {
+        regenerate,
+      });
+      if (data?.table) {
+        const tid = String(tableId);
+        setAllTables((prev) => prev.map((t) => (String(t._id) === tid ? { ...t, ...data.table } : t)));
+        setAssignedTables((prev) =>
+          prev.map((t) => (String(t._id) === tid ? { ...t, ...data.table } : t))
+        );
+      }
+      addToast({
+        title: `TPIN ${data.tpinCode} Sent to Table ${data.table?.tableNumber}!`,
+        message: 'Customer can now enter this TPIN to confirm their order.',
+        type: 'success',
+      });
+    } catch (err) {
+      addToast({
+        title: 'Could not send TPIN',
+        message: err.response?.data?.message || 'Try again.',
+        type: 'error',
+      });
+    } finally {
+      setSendingTpinTableId(null);
+    }
+  };
+
+  const tpinTables = allTables.length ? allTables : assignedTables;
+  const pendingTpinTables = tpinTables.filter((t) => t.tpinStatus === 'requested' && t.tpinCode);
+
   const pendingOrActiveRequests = requests.filter((r) =>
     ['pending', 'escalated', 'accepted', 'in_progress'].includes(r.status)
   );
@@ -529,6 +603,7 @@ export default function WaiterDashboard() {
 
   const waiterNavItems = [
     { id: 'requests', label: 'Incoming Requests', icon: FiBell, badge: pendingOrActiveRequests.length },
+    { id: 'tpin', label: 'Table TPIN Codes', icon: FiKey, badge: pendingTpinTables.length },
     { id: 'ready', label: 'Ready for Delivery', icon: FiTruck, badge: readyOrders.length },
     { id: 'tables', label: 'My Assigned Tables', icon: FiGrid, badge: assignedTables.length },
   ];
@@ -544,6 +619,71 @@ export default function WaiterDashboard() {
       onTabChange={setActiveSection}
       notificationTrigger={notifTick}
     >
+      {/* Live Customer Order TPIN Requests Strip */}
+      <AnimatePresence>
+        {pendingTpinTables.length > 0 && (
+          <motion.div
+            initial={{ opacity: 0, y: -12 }}
+            animate={{ opacity: 1, y: 0 }}
+            exit={{ opacity: 0, y: -12 }}
+            className="mb-5 bg-[#722f37] text-[#e8dcc6] rounded-2xl p-4 sm:p-5 shadow-wine border border-[#D5A64A]/60 space-y-3"
+          >
+            <div className="flex items-center gap-2.5">
+              <div className="w-9 h-9 rounded-xl bg-[#D5A64A] text-[#35251E] flex items-center justify-center shrink-0 animate-pulse">
+                <FiKey className="w-4 h-4" />
+              </div>
+              <div>
+                <h2 className="font-serif text-base sm:text-lg font-bold text-[#FFF4DF]">
+                  Customer Order TPIN Requests ({pendingTpinTables.length})
+                </h2>
+                <p className="text-[11px] text-[#e8dcc6]/85">
+                  Send the generated 4-digit TPIN directly to the customer table to authorize ordering.
+                </p>
+              </div>
+            </div>
+
+            <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-3">
+              {pendingTpinTables.map((t) => (
+                <motion.div
+                  key={t._id}
+                  layout
+                  initial={{ scale: 0.96, opacity: 0 }}
+                  animate={{ scale: 1, opacity: 1 }}
+                  className="rounded-xl bg-[#fbf8f2] text-[#35251E] p-3.5 flex items-center justify-between gap-3 border border-[#D5A64A]"
+                >
+                  <div>
+                    <span className="text-[10px] font-bold uppercase tracking-wider text-[#722f37]">
+                      Table {t.tableNumber} • {t.floorZone}
+                    </span>
+                    <div className="flex items-center gap-1 mt-1">
+                      {String(t.tpinCode)
+                        .split('')
+                        .map((digit, idx) => (
+                          <span
+                            key={idx}
+                            className="w-7 h-8 rounded-lg bg-[#722f37] text-[#FFF4DF] font-mono font-bold text-base flex items-center justify-center shadow-sm"
+                          >
+                            {digit}
+                          </span>
+                        ))}
+                    </div>
+                  </div>
+                  <button
+                    type="button"
+                    disabled={sendingTpinTableId === t._id}
+                    onClick={() => handleSendTableTpin(t._id, false)}
+                    className="px-3 py-2.5 rounded-xl bg-[#D5A64A] hover:bg-[#c59638] text-[#35251E] text-xs font-bold inline-flex items-center gap-1.5 shadow-sm transition shrink-0 disabled:opacity-60"
+                  >
+                    <FiSend className="w-3.5 h-3.5" />
+                    <span>{sendingTpinTableId === t._id ? 'Sending...' : 'Send TPIN'}</span>
+                  </button>
+                </motion.div>
+              ))}
+            </div>
+          </motion.div>
+        )}
+      </AnimatePresence>
+
       {/* Prominent Incoming Customer Call Alert Popup */}
       <AnimatePresence>
         {liveCallAlert && (
@@ -888,25 +1028,152 @@ export default function WaiterDashboard() {
               <h3 className="font-serif text-lg font-bold text-[#722f37] mb-3">
                 My Assigned Tables
               </h3>
-              <div className="grid grid-cols-2 gap-2.5">
+              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
                 {assignedTables.map((t) => (
                   <div
                     key={t._id}
-                    className="p-3 rounded-xl bg-white border border-[#b7a89a]/40 flex flex-col justify-between"
+                    className="p-3.5 rounded-xl bg-white border border-[#b7a89a]/40 flex flex-col justify-between gap-2.5"
                   >
-                    <div className="flex items-center justify-between">
-                      <span className="font-serif font-bold text-base text-[#722f37]">
-                        T{t.tableNumber}
-                      </span>
-                      <StatusBadge status={t.status} />
+                    <div>
+                      <div className="flex items-center justify-between">
+                        <span className="font-serif font-bold text-base text-[#722f37]">
+                          T{t.tableNumber}
+                        </span>
+                        <StatusBadge status={t.status} />
+                      </div>
+                      <p className="text-[11px] text-[#5c4b43] mt-1">{t.floorZone}</p>
                     </div>
-                    <p className="text-[11px] text-[#5c4b43] mt-1">{t.floorZone}</p>
+                    <div className="p-2 rounded-lg bg-[#e8dcc6]/45 border border-[#b7a89a]/35 flex items-center justify-between gap-2">
+                      <div>
+                        <p className="text-[10px] font-bold uppercase text-[#722f37]">
+                          TPIN: {t.tpinCode && ['requested', 'sent'].includes(t.tpinStatus) ? t.tpinCode : '—'}
+                        </p>
+                        <p className="text-[10px] text-[#5c4b43] capitalize">
+                          {t.tpinStatus && t.tpinStatus !== 'none' ? t.tpinStatus : 'Not requested'}
+                        </p>
+                      </div>
+                      <button
+                        type="button"
+                        disabled={sendingTpinTableId === t._id}
+                        onClick={() => handleSendTableTpin(t._id, false)}
+                        className="px-2.5 py-1.5 rounded-lg bg-[#722f37] text-[#e8dcc6] text-[10px] font-semibold inline-flex items-center gap-1 shrink-0 disabled:opacity-60"
+                      >
+                        <FiSend className="w-3 h-3" />
+                        {t.tpinStatus === 'requested'
+                          ? 'Send'
+                          : t.tpinStatus === 'sent'
+                          ? 'Resend'
+                          : 'Issue PIN'}
+                      </button>
+                    </div>
                   </div>
                 ))}
               </div>
             </div>
             )}
           </div>
+          )}
+
+          {/* Table TPIN Codes Section */}
+          {showSection('tpin') && (
+            <div className="bg-[#fbf8f2] border border-[#b7a89a]/50 rounded-2xl p-5 space-y-4">
+              <div className="flex flex-wrap items-center justify-between gap-3">
+                <div>
+                  <h2 className="font-serif text-xl font-bold text-[#722f37] flex items-center gap-2">
+                    <FiKey className="w-5 h-5" />
+                    Table TPIN Verification Codes
+                  </h2>
+                  <p className="text-xs text-[#5c4b43]">
+                    Send the 4-digit table TPIN to customers so they can confirm food orders (same TPIN stays active until bill payment).
+                  </p>
+                </div>
+                <span className="text-xs font-semibold px-3 py-1.5 rounded-xl bg-[#e8dcc6]/70 text-[#722f37]">
+                  Pending Send: <strong>{pendingTpinTables.length}</strong>
+                </span>
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-4">
+                {tpinTables.map((t) => {
+                  const isRequested = t.tpinStatus === 'requested' && t.tpinCode;
+                  const isSent = t.tpinStatus === 'sent' && t.tpinCode;
+                  return (
+                    <motion.div
+                      key={t._id}
+                      layout
+                      className={`rounded-2xl p-4 border transition flex flex-col justify-between gap-3 ${
+                        isRequested
+                          ? 'bg-amber-50 border-2 border-[#D5A64A] shadow-md'
+                          : isSent
+                          ? 'bg-emerald-50/70 border-emerald-400'
+                          : 'bg-white border-[#b7a89a]/50'
+                      }`}
+                    >
+                      <div>
+                        <div className="flex items-center justify-between">
+                          <span className="font-serif text-lg font-bold text-[#722f37]">
+                            Table {t.tableNumber}
+                          </span>
+                          <span
+                            className={`px-2 py-0.5 rounded-full text-[10px] font-bold uppercase ${
+                              isRequested
+                                ? 'bg-[#D5A64A] text-[#35251E] animate-pulse'
+                                : isSent
+                                ? 'bg-emerald-600 text-white'
+                                : 'bg-[#e8dcc6] text-[#5c4b43]'
+                            }`}
+                          >
+                            {isRequested ? 'Requested' : isSent ? 'Sent to Table' : 'Idle'}
+                          </span>
+                        </div>
+                        <p className="text-[11px] text-[#5c4b43] mt-0.5">{t.floorZone}</p>
+
+                        {(isRequested || isSent) && t.tpinCode ? (
+                          <div className="mt-3 p-2.5 rounded-xl bg-white border border-[#b7a89a]/40 text-center">
+                            <p className="text-[10px] font-semibold uppercase tracking-wider text-[#8d7d6f]">
+                              Table TPIN
+                            </p>
+                            <div className="flex items-center justify-center gap-1.5 mt-1.5">
+                              {String(t.tpinCode)
+                                .split('')
+                                .map((digit, i) => (
+                                  <span
+                                    key={i}
+                                    className="w-8 h-9 rounded-lg bg-[#722f37] text-[#FFF4DF] font-mono font-bold text-lg flex items-center justify-center shadow-sm"
+                                  >
+                                    {digit}
+                                  </span>
+                                ))}
+                            </div>
+                          </div>
+                        ) : (
+                          <p className="mt-3 text-[11px] text-[#8d7d6f] italic text-center py-2 bg-[#fbf8f2] rounded-xl border border-dashed border-[#b7a89a]/50">
+                            No active TPIN
+                          </p>
+                        )}
+                      </div>
+
+                      <button
+                        type="button"
+                        disabled={sendingTpinTableId === t._id}
+                        onClick={() => handleSendTableTpin(t._id, false)}
+                        className="w-full py-2 px-3 rounded-xl bg-[#722f37] hover:bg-[#592128] text-[#e8dcc6] text-xs font-semibold inline-flex items-center justify-center gap-1.5 shadow-sm disabled:opacity-60 transition"
+                      >
+                        <FiSend className="w-3.5 h-3.5" />
+                        <span>
+                          {sendingTpinTableId === t._id
+                            ? 'Sending...'
+                            : isRequested
+                            ? 'Send TPIN to Table'
+                            : isSent
+                            ? 'Resend Same TPIN'
+                            : 'Generate & Send'}
+                        </span>
+                      </button>
+                    </motion.div>
+                  );
+                })}
+              </div>
+            </div>
           )}
         </div>
       )}
