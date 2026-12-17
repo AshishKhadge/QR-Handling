@@ -42,7 +42,7 @@ import Modal from '../components/common/Modal';
 import { SubscriptionRenewModal } from '../components/common/SubscriptionLockOverlay';
 import { DashboardSkeleton } from '../components/common/Skeleton';
 import WaiterAttendanceReport from '../components/common/WaiterAttendanceReport';
-import { formatINR, formatTimeAgo } from '../utils/format';
+import { formatINR, formatTimeAgo, ROLE_LABELS } from '../utils/format';
 
 const NAV_TABS = [
   { id: 'overview', label: 'Overview & Analytics', icon: FiBarChart2 },
@@ -56,7 +56,7 @@ const NAV_TABS = [
 ];
 
 export default function OwnerDashboard() {
-  const { subscription, entitlements, setRestaurant: setGlobalRestaurant } = useAuth();
+  const { user, subscription, entitlements, setRestaurant: setGlobalRestaurant } = useAuth();
   const { addToast } = useToast();
 
   const [activeTab, setActiveTab] = useState('overview');
@@ -521,10 +521,17 @@ export default function OwnerDashboard() {
   const activeEntitlements = overview?.entitlements || entitlements || {};
   const activeSub = overview?.subscription || subscription || {};
 
+  const roleLabel = ROLE_LABELS[user?.role] || 'Restaurant Owner';
+  const consoleTitle = `${roleLabel} Console`;
+  const consoleSubtitle =
+    user?.role === 'manager'
+      ? 'Operational control over tables, QR codes, digital menu, staff, and analytics'
+      : 'Complete control over tables, QR codes, digital menu, staff, and analytics';
+
   return (
     <DashboardLayout
-      title="Restaurant Owner Console"
-      subtitle="Complete control over tables, QR codes, digital menu, staff, and analytics"
+      title={consoleTitle}
+      subtitle={consoleSubtitle}
       navItems={NAV_TABS}
       activeTab={activeTab}
       onTabChange={setActiveTab}
