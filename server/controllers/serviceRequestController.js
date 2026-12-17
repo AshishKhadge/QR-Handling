@@ -1,3 +1,4 @@
+import crypto from 'crypto';
 import ServiceRequest from '../models/ServiceRequest.js';
 import User from '../models/User.js';
 import Table from '../models/Table.js';
@@ -250,4 +251,67 @@ export const toggleWaiterAvailability = asyncHandler(async (req, res) => {
   });
 
   res.json({ success: true, user: { _id: user._id, name: user.name, isAvailable: user.isAvailable } });
+});
+
+export const generateOrSendTableTpin = asyncHandler(async (req, res) => {
+  const { tableId } = req.params;
+  const { regenerate = false } = req.body || {};
+
+  const table = await Table.findOne({ _id: tableId, restaurantId: req.tenantId });
+  if (!table) throw new ApiError(404, 'Table not found');
+
+  const now = new Date();
+  const isExpired = table.tpinExpiresAt && new Date(table.tpinExpiresAt) < now;
+
+  if (
+    regenerate ||
+    !table.tpinCode ||
+    !['requested', 'sent'].includes(table.tpinStatus) ||
+    isExpired
+  ) {
+    table.tpinCode = String(crypto.randomInt(1000, 10000));
+    table.tpinRequestedAt = table.tpinRequestedAt || now;
+  }
+
+  table.tpinStatus = 'sent';
+  table.tpinSentAt = now;
+  table.tpinExpiresAt = new Date(now.getTime() + 15 * 60 * 1000);
+  await table.save();
+
+  const populatedTable = await Table.findById(table._id)
+    .populate('assignedWaiterId', 'name email isAvailable')
+    .populate('activeOrderId', 'orderNumber status totalAmountINR paymentStatus paymentMethod');
+
+  const payload = {
+    table: populatedTable,
+    tableId: table._id,
+    tableNumber: table.tableNumber,
+    tpinCode: table.tpinCode,
+    tpinStatus: 'sent',
+    sentAt: table.tpinSentAt,
+    expiresAt: table.tpinExpiresAt,
+  };
+
+  await dispatchNotification({
+    restaurantId: req.tenantId,
+    branchId: table.branchId,
+    recipientRole: 'customer',
+    tableId: table._id,
+    tableNumber: table.tableNumber,
+    type: 'tpin_sent',
+    title: `Table ${table.tableNumber} TPIN: ${table.tpinCode}`,
+    message: `Enter TPIN ${table.tpinCode} on your phone to confirm your order.`,
+    payload,
+    eventKey: `tpin_sent:${table._id}:${now.getTime()}`,
+    socketEvent: 'tpin:sent',
+  });
+
+  emitToRoom(`restaurant:${req.tenantId}:receptionist`, 'table:updated', { table: populatedTable });
+  emitToRoom(`restaurant:${req.tenantId}:owner`, 'table:updated', { table: populatedTable });
+
+  res.json({
+    success: true,
+    table: populatedTable,
+    tpinCode: table.tpinCode,
+  });
 });

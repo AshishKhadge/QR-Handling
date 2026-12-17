@@ -1,7 +1,8 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { useParams, Link } from 'react-router-dom';
 import { AnimatePresence, motion } from 'framer-motion';
 import {
+  FiAlertTriangle,
   FiAward,
   FiBell,
   FiBookOpen,
@@ -13,11 +14,14 @@ import {
   FiDownload,
   FiDroplet,
   FiFileText,
+  FiKey,
+  FiLock,
   FiMinus,
   FiPlus,
   FiPrinter,
   FiRefreshCw,
   FiSearch,
+  FiSend,
   FiShoppingBag,
   FiShoppingCart,
   FiSliders,
@@ -95,6 +99,46 @@ export default function CustomerOrderPage() {
   const [itemInstructions, setItemInstructions] = useState('');
   const [submittingOrder, setSubmittingOrder] = useState(false);
 
+  // Table TPIN verification workflow
+  const [tpinModalOpen, setTpinModalOpen] = useState(false);
+  const [requestingTpin, setRequestingTpin] = useState(false);
+  const [tpinStatus, setTpinStatus] = useState('idle'); // 'idle' | 'requested' | 'sent'
+  const [receivedTpin, setReceivedTpin] = useState('');
+  const [tpinDigits, setTpinDigits] = useState(['', '', '', '']);
+  const [tpinShakeKey, setTpinShakeKey] = useState(0);
+  const [tpinErrorPopup, setTpinErrorPopup] = useState({
+    open: false,
+    title: '',
+    message: '',
+  });
+  const tpinInputRefs = useRef([]);
+  const lastAnnouncedTpinRef = useRef('');
+
+  const syncTableTpinState = (tableTpin, announce = false) => {
+    if (!tableTpin) return;
+    if (tableTpin.status === 'sent' && tableTpin.code) {
+      const code = String(tableTpin.code);
+      setTpinStatus('sent');
+      setReceivedTpin(code);
+      if (announce && lastAnnouncedTpinRef.current !== code) {
+        lastAnnouncedTpinRef.current = code;
+        playNotificationChime('default');
+        addToast({
+          title: 'Table TPIN Received!',
+          message: `Reception sent TPIN ${code} to your table. Enter it to confirm your order.`,
+          type: 'success',
+        });
+      }
+    } else if (tableTpin.status === 'requested') {
+      setTpinStatus('requested');
+      setReceivedTpin('');
+    } else {
+      setTpinStatus('idle');
+      setReceivedTpin('');
+      lastAnnouncedTpinRef.current = '';
+    }
+  };
+
   // Session orders & service requests
   const [sessionOrders, setSessionOrders] = useState([]);
   const [serviceRequests, setServiceRequests] = useState([]);
@@ -148,6 +192,9 @@ export default function CustomerOrderPage() {
       if (sessRes.data.invoices?.[0]) {
         setLatestInvoice(sessRes.data.invoices[0]);
       }
+      if (sessRes.data.tableTpin) {
+        syncTableTpinState(sessRes.data.tableTpin, false);
+      }
       setError('');
     } catch (err) {
       if (err.response?.status === 402) {
@@ -169,9 +216,10 @@ export default function CustomerOrderPage() {
     loadContextAndSession();
   }, [restaurantSlug, tableId]);
 
-  // Automatic polling fallback when deployed on serverless (no persistent WebSockets)
+  // Automatic polling fallback when deployed on serverless, and fast TPIN polling while modal is open
   useEffect(() => {
-    if (isRealtimeSocketEnabled() || !restaurant?._id || !table?._id) return;
+    if (!restaurant?._id || !table?._id) return;
+    if (isRealtimeSocketEnabled() && !tpinModalOpen) return;
     const poll = setInterval(async () => {
       if (document.visibilityState !== 'visible') return;
       try {
@@ -189,12 +237,15 @@ export default function CustomerOrderPage() {
         if (sessRes.data.invoices?.[0]) {
           setLatestInvoice(sessRes.data.invoices[0]);
         }
+        if (sessRes.data.tableTpin) {
+          syncTableTpinState(sessRes.data.tableTpin, tpinModalOpen);
+        }
       } catch {
         // silent background sync
       }
-    }, 5000);
+    }, tpinModalOpen ? 2500 : 5000);
     return () => clearInterval(poll);
-  }, [restaurantSlug, tableId, sessionId, restaurant?._id, table?._id]);
+  }, [restaurantSlug, tableId, sessionId, restaurant?._id, table?._id, tpinModalOpen]);
 
   // Real-time Socket.IO table room sync
   useEffect(() => {
@@ -250,6 +301,22 @@ export default function CustomerOrderPage() {
       }
     };
 
+    const onTpinSent = (payload) => {
+      if (!payload?.tpinCode) return;
+      const code = String(payload.tpinCode);
+      setTpinStatus('sent');
+      setReceivedTpin(code);
+      if (lastAnnouncedTpinRef.current !== code) {
+        lastAnnouncedTpinRef.current = code;
+        playNotificationChime('default');
+        addToast({
+          title: `TPIN Received for Table ${table.tableNumber}`,
+          message: `Your 4-digit TPIN is ${code}. Enter it to complete your order.`,
+          type: 'success',
+        });
+      }
+    };
+
     socket.on('order:new', onOrderStatus);
     socket.on('order:accepted', onOrderStatus);
     socket.on('order:preparing', onOrderStatus);
@@ -260,6 +327,7 @@ export default function CustomerOrderPage() {
     socket.on('request:accepted', onRequestUpdate);
     socket.on('request:updated', onRequestUpdate);
     socket.on('payment:success', onPaymentSuccess);
+    socket.on('tpin:sent', onTpinSent);
 
     return () => {
       socket.off('connect', joinRoom);
@@ -273,6 +341,7 @@ export default function CustomerOrderPage() {
       socket.off('request:accepted', onRequestUpdate);
       socket.off('request:updated', onRequestUpdate);
       socket.off('payment:success', onPaymentSuccess);
+      socket.off('tpin:sent', onTpinSent);
     };
   }, [restaurant?._id, table?._id]);
 
@@ -537,14 +606,100 @@ export default function CustomerOrderPage() {
     };
   }, [cart, restaurant]);
 
-  const handleSubmitOrder = async () => {
+  const requestFreshTpin = async () => {
+    try {
+      setRequestingTpin(true);
+      setTpinStatus('requested');
+      setReceivedTpin('');
+      lastAnnouncedTpinRef.current = '';
+      await api.post(`/public/restaurant/${restaurantSlug}/table/${tableId}/tpin/request`);
+    } catch (err) {
+      addToast({
+        title: 'TPIN Request Failed',
+        message: err.response?.data?.message || 'Unable to generate table TPIN.',
+        type: 'error',
+      });
+    } finally {
+      setRequestingTpin(false);
+    }
+  };
+
+  const handleOpenTpinForOrder = async () => {
     if (cart.length === 0) return;
+    setCartOpen(false);
+    setTpinDigits(['', '', '', '']);
+    setTpinErrorPopup({ open: false, title: '', message: '' });
+    setTpinModalOpen(true);
+    await requestFreshTpin();
+    setTimeout(() => {
+      tpinInputRefs.current[0]?.focus();
+    }, 150);
+  };
+
+  const handleTpinDigitChange = (index, rawValue) => {
+    const clean = rawValue.replace(/\D/g, '');
+    if (!clean) {
+      setTpinDigits((prev) => {
+        const next = [...prev];
+        next[index] = '';
+        return next;
+      });
+      return;
+    }
+
+    if (clean.length > 1) {
+      const chars = clean.slice(0, 4).split('');
+      setTpinDigits((prev) => {
+        const next = [...prev];
+        for (let i = 0; i < 4; i++) {
+          if (chars[i]) next[i] = chars[i];
+        }
+        return next;
+      });
+      const focusIdx = Math.min(3, chars.length - 1);
+      tpinInputRefs.current[focusIdx]?.focus();
+      return;
+    }
+
+    setTpinDigits((prev) => {
+      const next = [...prev];
+      next[index] = clean;
+      return next;
+    });
+    if (index < 3) {
+      tpinInputRefs.current[index + 1]?.focus();
+    }
+  };
+
+  const handleTpinKeyDown = (index, e) => {
+    if (e.key === 'Backspace' && !tpinDigits[index] && index > 0) {
+      tpinInputRefs.current[index - 1]?.focus();
+    }
+  };
+
+  const handleSubmitOrder = async (e) => {
+    if (e?.preventDefault) e.preventDefault();
+    if (cart.length === 0) return;
+
+    const enteredTpin = tpinDigits.join('').trim();
+    if (enteredTpin.length !== 4) {
+      playNotificationChime('default');
+      setTpinShakeKey((k) => k + 1);
+      setTpinErrorPopup({
+        open: true,
+        title: 'Incomplete TPIN',
+        message: 'Please enter all 4 digits of the TPIN sent to your table by the receptionist.',
+      });
+      return;
+    }
+
     try {
       setSubmittingOrder(true);
       const { data } = await api.post(
         `/public/restaurant/${restaurantSlug}/table/${tableId}/orders`,
         {
           sessionId,
+          tpinCode: enteredTpin,
           specialInstructions: orderNotes,
           items: cart.map((c) => ({
             menuItemId: c.menuItemId,
@@ -559,6 +714,11 @@ export default function CustomerOrderPage() {
       setCart([]);
       setOrderNotes('');
       setCartOpen(false);
+      setTpinModalOpen(false);
+      setTpinDigits(['', '', '', '']);
+      setTpinStatus('idle');
+      setReceivedTpin('');
+      lastAnnouncedTpinRef.current = '';
       setSessionOrders((prev) => {
         if (prev.some((o) => o._id === data.order._id)) return prev;
         return [data.order, ...prev];
@@ -567,15 +727,38 @@ export default function CustomerOrderPage() {
       playNotificationChime('order');
       addToast({
         title: `Order ${data.order.orderNumber} Sent to Kitchen!`,
-        message: 'Track preparation live right here.',
+        message: 'TPIN verified. Track preparation live right here.',
         type: 'success',
       });
     } catch (err) {
-      addToast({
-        title: 'Could not place order',
-        message: err.response?.data?.message || 'Please try again.',
-        type: 'error',
-      });
+      const code = err.response?.data?.code;
+      if (
+        code === 'INVALID_TPIN' ||
+        code === 'TPIN_NOT_REQUESTED' ||
+        code === 'TPIN_EXPIRED' ||
+        err.response?.status === 400
+      ) {
+        playNotificationChime('default');
+        setTpinShakeKey((k) => k + 1);
+        setTpinErrorPopup({
+          open: true,
+          title:
+            code === 'TPIN_EXPIRED'
+              ? 'TPIN Expired'
+              : code === 'TPIN_NOT_REQUESTED'
+              ? 'TPIN Verification Required'
+              : 'Wrong TPIN Entered!',
+          message:
+            err.response?.data?.message ||
+            'The TPIN you entered does not match the code assigned to this table.',
+        });
+      } else {
+        addToast({
+          title: 'Could not place order',
+          message: err.response?.data?.message || 'Please try again.',
+          type: 'error',
+        });
+      }
     } finally {
       setSubmittingOrder(false);
     }
@@ -1766,13 +1949,13 @@ export default function CustomerOrderPage() {
                 </div>
 
                 <button
-                  onClick={handleSubmitOrder}
-                  disabled={submittingOrder}
+                  onClick={handleOpenTpinForOrder}
+                  disabled={submittingOrder || requestingTpin}
                   className="w-full py-3 rounded-xl bg-[#722f37] hover:bg-[#592128] text-[#e8dcc6] font-semibold text-xs shadow-wine disabled:opacity-60"
                 >
                   {submittingOrder
                     ? 'Dispatching...'
-                    : `Place Order • ${formatINR(cartTotals.total)}`}
+                    : `Order Food • ${formatINR(cartTotals.total)}`}
                 </button>
               </>
             )}
@@ -2236,11 +2419,11 @@ export default function CustomerOrderPage() {
           </div>
 
           <button
-            onClick={handleSubmitOrder}
-            disabled={submittingOrder}
+            onClick={handleOpenTpinForOrder}
+            disabled={submittingOrder || requestingTpin}
             className="w-full py-3.5 rounded-xl bg-[#722f37] hover:bg-[#592128] text-[#e8dcc6] font-semibold text-sm shadow-wine disabled:opacity-60"
           >
-            {submittingOrder ? 'Dispatching to Kitchen...' : `Place Order • ${formatINR(cartTotals.total)}`}
+            {submittingOrder ? 'Dispatching to Kitchen...' : `Order Food • ${formatINR(cartTotals.total)}`}
           </button>
         </div>
         )}
@@ -2473,6 +2656,267 @@ export default function CustomerOrderPage() {
           </button>
         </form>
       </Modal>
+
+      {/* Animated Table TPIN Verification Popup */}
+      <AnimatePresence>
+        {tpinModalOpen && (
+          <motion.div
+            initial={{ opacity: 0 }}
+            animate={{ opacity: 1 }}
+            exit={{ opacity: 0 }}
+            className="fixed inset-0 z-50 bg-black/55 backdrop-blur-sm flex items-end sm:items-center justify-center p-0 sm:p-4"
+          >
+            <motion.div
+              initial={{ opacity: 0, y: 48, scale: 0.94 }}
+              animate={{ opacity: 1, y: 0, scale: 1 }}
+              exit={{ opacity: 0, y: 36, scale: 0.94 }}
+              transition={{ type: 'spring', stiffness: 320, damping: 26 }}
+              className="w-full sm:max-w-md bg-[#FFFDF8] rounded-t-3xl sm:rounded-3xl border border-[#b7a89a]/50 shadow-2xl overflow-hidden"
+            >
+              {/* Top Burgundy Banner */}
+              <div className="bg-gradient-to-r from-[#722f37] to-[#592128] px-5 py-4 text-[#e8dcc6] flex items-center justify-between">
+                <div className="flex items-center gap-3">
+                  <motion.div
+                    animate={
+                      tpinStatus === 'sent'
+                        ? { scale: [1, 1.12, 1], rotate: [0, 6, -6, 0] }
+                        : { scale: [1, 1.08, 1] }
+                    }
+                    transition={{ duration: 1.8, repeat: Infinity }}
+                    className="w-10 h-10 rounded-xl bg-[#e8dcc6]/15 border border-[#e8dcc6]/30 flex items-center justify-center text-[#D5A64A]"
+                  >
+                    <FiKey className="w-5 h-5" />
+                  </motion.div>
+                  <div>
+                    <p className="text-[10px] uppercase tracking-[0.18em] text-[#e8dcc6]/80 font-semibold">
+                      Table {table?.tableNumber} • Order Security
+                    </p>
+                    <h3 className="font-display text-lg font-bold text-[#FFFDF8]">
+                      Enter Table TPIN
+                    </h3>
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setTpinModalOpen(false)}
+                  className="p-2 rounded-xl bg-white/10 hover:bg-white/20 text-[#e8dcc6]"
+                  aria-label="Close TPIN dialog"
+                >
+                  <FiX className="w-4 h-4" />
+                </button>
+              </div>
+
+              <form onSubmit={handleSubmitOrder} className="p-5 space-y-4">
+                {/* Order Summary Bar */}
+                <div className="flex items-center justify-between px-3.5 py-2.5 rounded-xl bg-[#f5efe4] border border-[#b7a89a]/40 text-xs">
+                  <span className="text-[#5c4b43] font-medium">
+                    {cart.reduce((s, c) => s + c.quantity, 0)} item(s) ready for Kitchen
+                  </span>
+                  <span className="font-bold text-[#722f37] text-sm">
+                    {formatINR(cartTotals.total)}
+                  </span>
+                </div>
+
+                {/* Animated Status / Receptionist TPIN Delivery Card */}
+                <AnimatePresence mode="wait">
+                  {tpinStatus === 'sent' && receivedTpin ? (
+                    <motion.div
+                      key="tpin-received"
+                      initial={{ opacity: 0, y: -10, scale: 0.94 }}
+                      animate={{ opacity: 1, y: 0, scale: 1 }}
+                      exit={{ opacity: 0, scale: 0.95 }}
+                      transition={{ type: 'spring', stiffness: 360, damping: 24 }}
+                      className="p-3.5 rounded-2xl bg-emerald-50 border border-emerald-300 shadow-sm"
+                    >
+                      <div className="flex items-center justify-between gap-2">
+                        <div className="flex items-center gap-2 text-emerald-800">
+                          <FiCheckCircle className="w-4 h-4 shrink-0" />
+                          <span className="text-xs font-bold">
+                            TPIN Received from Reception!
+                          </span>
+                        </div>
+                        <span className="text-[10px] uppercase font-bold px-2 py-0.5 rounded-full bg-emerald-600 text-white">
+                          Table {table?.tableNumber}
+                        </span>
+                      </div>
+                      <p className="text-[11px] text-emerald-700 mt-1">
+                        Enter this 4-digit code below to verify and place your order:
+                      </p>
+                      <div className="mt-2.5 flex items-center justify-center gap-2">
+                        {receivedTpin.split('').map((d, i) => (
+                          <motion.span
+                            key={`${d}-${i}`}
+                            initial={{ scale: 0.6, opacity: 0 }}
+                            animate={{ scale: 1, opacity: 1 }}
+                            transition={{ delay: i * 0.07, type: 'spring', stiffness: 350 }}
+                            className="w-10 h-11 rounded-xl bg-white border border-emerald-300 text-emerald-900 font-mono text-xl font-extrabold flex items-center justify-center shadow-xs"
+                          >
+                            {d}
+                          </motion.span>
+                        ))}
+                      </div>
+                    </motion.div>
+                  ) : (
+                    <motion.div
+                      key="tpin-waiting"
+                      initial={{ opacity: 0, y: 8 }}
+                      animate={{ opacity: 1, y: 0 }}
+                      exit={{ opacity: 0, y: -8 }}
+                      className="p-3.5 rounded-2xl bg-[#FFF4DF] border border-[#D5A64A]/60"
+                    >
+                      <div className="flex items-start gap-3">
+                        <motion.div
+                          animate={{ rotate: [0, 12, -12, 0] }}
+                          transition={{ duration: 2.2, repeat: Infinity }}
+                          className="w-8 h-8 rounded-lg bg-[#D5A64A]/20 text-[#8a6116] flex items-center justify-center shrink-0 mt-0.5"
+                        >
+                          <FiSend className="w-4 h-4" />
+                        </motion.div>
+                        <div className="flex-1">
+                          <p className="text-xs font-bold text-[#35251E]">
+                            {requestingTpin
+                              ? 'Generating Table TPIN...'
+                              : 'TPIN Requested at Reception'}
+                          </p>
+                          <p className="text-[11px] text-[#5c4b43] mt-0.5 leading-relaxed">
+                            A unique 4-digit TPIN has been generated for{' '}
+                            <strong>Table {table?.tableNumber}</strong> on the Receptionist Dashboard.
+                            Wait for Reception to send it to your screen or share it at your table.
+                          </p>
+                        </div>
+                      </div>
+                    </motion.div>
+                  )}
+                </AnimatePresence>
+
+                {/* Animated 4-Digit TPIN Input Boxes */}
+                <div>
+                  <label className="text-xs font-semibold text-[#5c4b43] flex items-center justify-between mb-2">
+                    <span className="inline-flex items-center gap-1.5">
+                      <FiLock className="w-3.5 h-3.5 text-[#722f37]" />
+                      Enter 4-Digit Table TPIN
+                    </span>
+                    <button
+                      type="button"
+                      onClick={requestFreshTpin}
+                      disabled={requestingTpin}
+                      className="text-[11px] font-semibold text-[#722f37] hover:underline inline-flex items-center gap-1 disabled:opacity-50"
+                    >
+                      <FiRefreshCw className={`w-3 h-3 ${requestingTpin ? 'animate-spin' : ''}`} />
+                      New TPIN
+                    </button>
+                  </label>
+
+                  <motion.div
+                    key={tpinShakeKey}
+                    animate={
+                      tpinShakeKey > 0
+                        ? { x: [0, -12, 12, -9, 9, -5, 5, 0] }
+                        : { x: 0 }
+                    }
+                    transition={{ duration: 0.42 }}
+                    className="grid grid-cols-4 gap-3"
+                  >
+                    {tpinDigits.map((digit, idx) => (
+                      <motion.input
+                        key={idx}
+                        ref={(el) => {
+                          tpinInputRefs.current[idx] = el;
+                        }}
+                        type="tel"
+                        inputMode="numeric"
+                        maxLength={4}
+                        value={digit}
+                        animate={digit ? { scale: [1, 1.07, 1] } : { scale: 1 }}
+                        transition={{ duration: 0.2 }}
+                        onChange={(e) => handleTpinDigitChange(idx, e.target.value)}
+                        onKeyDown={(e) => handleTpinKeyDown(idx, e)}
+                        placeholder="•"
+                        aria-label={`TPIN digit ${idx + 1}`}
+                        className={`h-14 rounded-2xl text-center font-mono text-2xl font-extrabold border-2 transition-colors focus:outline-none ${
+                          digit
+                            ? 'bg-white border-[#722f37] text-[#35251E] shadow-sm'
+                            : 'bg-[#F8F1E7] border-[#b7a89a]/70 text-[#35251E] focus:border-[#722f37] focus:bg-white'
+                        }`}
+                      />
+                    ))}
+                  </motion.div>
+                </div>
+
+                {/* Submit / Cancel Buttons */}
+                <div className="pt-1 flex gap-2.5">
+                  <button
+                    type="button"
+                    onClick={() => setTpinModalOpen(false)}
+                    className="px-4 py-3.5 rounded-xl border border-[#b7a89a]/70 text-[#35251E] text-xs font-semibold hover:bg-[#e8dcc6]/40"
+                  >
+                    Back
+                  </button>
+                  <button
+                    type="submit"
+                    disabled={submittingOrder}
+                    className="flex-1 py-3.5 rounded-xl bg-[#722f37] hover:bg-[#592128] text-[#e8dcc6] font-semibold text-sm shadow-wine disabled:opacity-60 inline-flex items-center justify-center gap-2"
+                  >
+                    <FiCheckCircle className="w-4 h-4" />
+                    {submittingOrder ? 'Verifying & Ordering...' : 'Verify TPIN & Order Food'}
+                  </button>
+                </div>
+              </form>
+            </motion.div>
+          </motion.div>
+        )}
+      </AnimatePresence>
+
+      {/* Animated Wrong TPIN Error Popup */}
+      <AnimatePresence>
+        {tpinErrorPopup.open && (
+          <motion.div
+            initial={{ opacity: 0 }}
+            animate={{ opacity: 1 }}
+            exit={{ opacity: 0 }}
+            className="fixed inset-0 z-[70] bg-black/60 backdrop-blur-xs flex items-center justify-center p-4"
+          >
+            <motion.div
+              initial={{ opacity: 0, scale: 0.78, y: 20 }}
+              animate={{ opacity: 1, scale: 1, y: 0 }}
+              exit={{ opacity: 0, scale: 0.85, y: 16 }}
+              transition={{ type: 'spring', stiffness: 420, damping: 24 }}
+              className="w-full max-w-sm bg-[#FFFDF8] rounded-3xl border-2 border-red-300 shadow-2xl p-6 text-center"
+            >
+              <motion.div
+                animate={{ rotate: [0, -14, 14, -10, 10, -4, 4, 0], scale: [1, 1.1, 1] }}
+                transition={{ duration: 0.6 }}
+                className="w-16 h-16 mx-auto rounded-2xl bg-red-100 border border-red-200 text-red-600 flex items-center justify-center"
+              >
+                <FiAlertTriangle className="w-8 h-8" />
+              </motion.div>
+
+              <h3 className="font-display text-xl font-bold text-[#722f37] mt-4">
+                {tpinErrorPopup.title || 'Wrong TPIN Entered!'}
+              </h3>
+              <p className="text-xs sm:text-sm text-[#5c4b43] mt-2 leading-relaxed">
+                {tpinErrorPopup.message}
+              </p>
+
+              <div className="mt-5 flex gap-2.5">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setTpinErrorPopup({ open: false, title: '', message: '' });
+                    setTpinDigits(['', '', '', '']);
+                    setTimeout(() => {
+                      tpinInputRefs.current[0]?.focus();
+                    }, 80);
+                  }}
+                  className="flex-1 py-3 rounded-xl bg-red-600 hover:bg-red-700 text-white font-semibold text-xs sm:text-sm shadow-sm"
+                >
+                  Try Entering Again
+                </button>
+              </div>
+            </motion.div>
+          </motion.div>
+        )}
+      </AnimatePresence>
     </div>
   );
 }

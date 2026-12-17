@@ -63,6 +63,27 @@ const tableSchema = new mongoose.Schema(
       type: String,
       default: '',
     },
+    tpinCode: {
+      type: String,
+      default: '',
+    },
+    tpinStatus: {
+      type: String,
+      enum: ['none', 'requested', 'sent', 'verified'],
+      default: 'none',
+    },
+    tpinRequestedAt: {
+      type: Date,
+      default: null,
+    },
+    tpinSentAt: {
+      type: Date,
+      default: null,
+    },
+    tpinExpiresAt: {
+      type: Date,
+      default: null,
+    },
     isActive: {
       type: Boolean,
       default: true,

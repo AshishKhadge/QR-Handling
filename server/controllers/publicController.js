@@ -189,17 +189,85 @@ export const getTableSessionOrdersAndRequests = asyncHandler(async (req, res) =>
     }
   }
 
+  const isTpinActive =
+    table.tpinStatus === 'sent' &&
+    Boolean(table.tpinCode) &&
+    (!table.tpinExpiresAt || new Date(table.tpinExpiresAt) > new Date());
+
   res.json({
     success: true,
     orders,
     serviceRequests,
     invoices,
+    tableTpin: {
+      status: table.tpinStatus || 'none',
+      code: isTpinActive ? table.tpinCode : '',
+      sentAt: table.tpinSentAt || null,
+      expiresAt: table.tpinExpiresAt || null,
+    },
+  });
+});
+
+export const requestTableTpin = asyncHandler(async (req, res) => {
+  const { restaurantSlug, tableId } = req.params;
+  const restaurant = await Restaurant.findOne({ slug: restaurantSlug.toLowerCase() });
+  if (!restaurant) throw new ApiError(404, 'Restaurant not found');
+  if (restaurant.status === 'suspended') throw new ApiError(403, 'Restaurant is suspended');
+  await assertCustomerSubscriptionActive(restaurant);
+
+  const table = /^\d+$/.test(tableId)
+    ? await Table.findOne({ restaurantId: restaurant._id, tableNumber: Number(tableId) })
+    : await Table.findOne({ _id: tableId, restaurantId: restaurant._id });
+  if (!table) throw new ApiError(404, 'Table not found');
+
+  const generatedPin = String(crypto.randomInt(1000, 10000));
+  const now = new Date();
+  const expiresAt = new Date(now.getTime() + 15 * 60 * 1000);
+
+  table.tpinCode = generatedPin;
+  table.tpinStatus = 'requested';
+  table.tpinRequestedAt = now;
+  table.tpinSentAt = null;
+  table.tpinExpiresAt = expiresAt;
+  await table.save();
+
+  const payload = {
+    table,
+    tableId: table._id,
+    tableNumber: table.tableNumber,
+    tpinCode: generatedPin,
+    tpinStatus: 'requested',
+    expiresAt,
+  };
+
+  await dispatchNotification({
+    restaurantId: restaurant._id,
+    branchId: table.branchId,
+    recipientRole: 'receptionist',
+    tableId: table._id,
+    tableNumber: table.tableNumber,
+    type: 'tpin_requested',
+    title: `Table ${table.tableNumber} TPIN Requested: ${generatedPin}`,
+    message: `Customer at Table ${table.tableNumber} wants to order. Send TPIN ${generatedPin} to confirm.`,
+    payload,
+    eventKey: `tpin_req:${table._id}:${now.getTime()}`,
+    socketEvent: 'tpin:requested',
+  });
+
+  emitToRoom(`restaurant:${restaurant._id}:receptionist`, 'table:updated', { table });
+  emitToRoom(`restaurant:${restaurant._id}:owner`, 'table:updated', { table });
+
+  res.json({
+    success: true,
+    tableNumber: table.tableNumber,
+    tpinStatus: 'requested',
+    expiresAt,
   });
 });
 
 export const submitCustomerOrder = asyncHandler(async (req, res) => {
   const { restaurantSlug, tableId } = req.params;
-  const { items, specialInstructions = '', sessionId } = req.body;
+  const { items, specialInstructions = '', sessionId, tpinCode } = req.body;
 
   if (!Array.isArray(items) || items.length === 0) {
     throw new ApiError(400, 'Please add at least one dish to place an order');
@@ -214,6 +282,38 @@ export const submitCustomerOrder = asyncHandler(async (req, res) => {
     ? await Table.findOne({ restaurantId: restaurant._id, tableNumber: Number(tableId) })
     : await Table.findOne({ _id: tableId, restaurantId: restaurant._id });
   if (!table) throw new ApiError(404, 'Table not found');
+
+  const submittedPin = String(tpinCode || '').trim();
+  if (!submittedPin || submittedPin.length !== 4) {
+    const err = new ApiError(400, 'Please enter the 4-digit TPIN code sent for your table.', {
+      code: 'INVALID_TPIN',
+    });
+    err.code = 'INVALID_TPIN';
+    throw err;
+  }
+  if (!table.tpinCode || !['requested', 'sent'].includes(table.tpinStatus)) {
+    const err = new ApiError(400, 'Please request a TPIN from the receptionist before placing an order.', {
+      code: 'TPIN_NOT_REQUESTED',
+    });
+    err.code = 'TPIN_NOT_REQUESTED';
+    throw err;
+  }
+  if (table.tpinExpiresAt && new Date(table.tpinExpiresAt) < new Date()) {
+    const err = new ApiError(400, 'Your table TPIN has expired. Please request a fresh TPIN.', {
+      code: 'TPIN_EXPIRED',
+    });
+    err.code = 'TPIN_EXPIRED';
+    throw err;
+  }
+  if (submittedPin !== String(table.tpinCode)) {
+    const err = new ApiError(
+      400,
+      `Wrong TPIN code entered. Please check the 4-digit TPIN sent for Table ${table.tableNumber}.`,
+      { code: 'INVALID_TPIN' }
+    );
+    err.code = 'INVALID_TPIN';
+    throw err;
+  }
 
   const menuItemIds = items.map((i) => i.menuItemId);
   const dbMenuItems = await MenuItem.find({
@@ -330,10 +430,14 @@ export const submitCustomerOrder = asyncHandler(async (req, res) => {
     assignedWaiterId,
   });
 
-  // Mark table occupied
+  // Mark table occupied and consume single-use TPIN
   table.status = 'occupied';
   table.activeOrderId = order._id;
   table.currentSessionId = effectiveSessionId;
+  table.tpinStatus = 'verified';
+  table.tpinCode = '';
+  table.tpinSentAt = null;
+  table.tpinExpiresAt = null;
   await table.save();
 
   const payload = { order, table };

@@ -5,6 +5,7 @@ import {
   getTableOrderingContext,
   getTableSessionOrdersAndRequests,
   initiateOrderPayment,
+  requestTableTpin,
   resolveQrToken,
   submitCustomerOrder,
   submitCustomerReview,
@@ -21,6 +22,7 @@ router.get('/qr/:token', resolveQrToken);
 
 router.get('/restaurant/:restaurantSlug/table/:tableId', getTableOrderingContext);
 router.get('/restaurant/:restaurantSlug/table/:tableId/session', getTableSessionOrdersAndRequests);
+router.post('/restaurant/:restaurantSlug/table/:tableId/tpin/request', requestTableTpin);
 router.post('/restaurant/:restaurantSlug/table/:tableId/orders', submitCustomerOrder);
 router.post(
   '/restaurant/:restaurantSlug/table/:tableId/service-requests',

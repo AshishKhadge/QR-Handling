@@ -2,6 +2,7 @@ import express from 'express';
 import {
   acceptServiceRequest,
   assignWaiterToRequest,
+  generateOrSendTableTpin,
   getReceptionistDashboardData,
   getWaiterDashboardData,
   toggleWaiterAvailability,
@@ -54,6 +55,11 @@ router.patch(
   '/waiter/availability',
   authorize('waiter', 'receptionist', 'restaurant_owner', 'manager'),
   toggleWaiterAvailability
+);
+router.post(
+  '/tables/:tableId/tpin/send',
+  authorize('receptionist', 'restaurant_owner', 'manager'),
+  generateOrSendTableTpin
 );
 
 export default router;
