@@ -7,7 +7,7 @@ import { createInvoiceForOrder } from '../services/invoiceService.js';
 import { resetTableAfterOverallPayment } from '../services/tableSessionService.js';
 
 export const getKitchenOrders = asyncHandler(async (req, res) => {
-  const filter = { restaurantId: req.tenantId };
+  const filter = { restaurantId: req.tenantId, kdsDismissed: { $ne: true } };
   if (req.query.status) {
     filter.status = req.query.status;
   }
@@ -159,4 +159,62 @@ export const updateOrderStatus = asyncHandler(async (req, res) => {
   emitToRoom(`table:${order.restaurantId}:${order.tableId}`, 'order:status', payload);
 
   res.json({ success: true, order });
+});
+
+export const deleteCompletedKdsOrder = asyncHandler(async (req, res) => {
+  const { orderId } = req.params;
+  const order = await Order.findOne({ _id: orderId, restaurantId: req.tenantId });
+  if (!order) {
+    throw new ApiError(404, 'Order not found for this restaurant');
+  }
+
+  if (!['completed', 'served'].includes(order.status)) {
+    throw new ApiError(400, 'Only completed orders can be deleted from the KDS');
+  }
+
+  order.kdsDismissed = true;
+  order.kdsDismissedAt = new Date();
+  await order.save();
+
+  emitToRoom(`restaurant:${order.restaurantId}:kitchen`, 'order:kds-deleted', {
+    orderId: order._id,
+    orderNumber: order.orderNumber,
+  });
+
+  res.json({
+    success: true,
+    orderId: order._id,
+    orderNumber: order.orderNumber,
+    message: `Order ${order.orderNumber} removed from KDS`,
+  });
+});
+
+export const clearCompletedKdsOrders = asyncHandler(async (req, res) => {
+  const now = new Date();
+  const filter = {
+    restaurantId: req.tenantId,
+    status: { $in: ['completed', 'served'] },
+    kdsDismissed: { $ne: true },
+  };
+  if (req.query.branchId) {
+    filter.branchId = req.query.branchId;
+  }
+
+  const result = await Order.updateMany(filter, {
+    $set: {
+      kdsDismissed: true,
+      kdsDismissedAt: now,
+    },
+  });
+
+  emitToRoom(`restaurant:${req.tenantId}:kitchen`, 'orders:kds-cleared', {
+    clearedAt: now,
+    deletedCount: result.modifiedCount,
+  });
+
+  res.json({
+    success: true,
+    deletedCount: result.modifiedCount,
+    message: `${result.modifiedCount} completed order(s) removed from KDS`,
+  });
 });

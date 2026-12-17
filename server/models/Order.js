@@ -107,6 +107,15 @@ const orderSchema = new mongoose.Schema(
     servedAt: Date,
     completedAt: Date,
     cancelledAt: Date,
+    kdsDismissed: {
+      type: Boolean,
+      default: false,
+      index: true,
+    },
+    kdsDismissedAt: {
+      type: Date,
+      default: null,
+    },
   },
   { timestamps: true }
 );

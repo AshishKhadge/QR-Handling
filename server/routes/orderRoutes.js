@@ -1,5 +1,10 @@
 import express from 'express';
-import { getKitchenOrders, updateOrderStatus } from '../controllers/orderController.js';
+import {
+  clearCompletedKdsOrders,
+  deleteCompletedKdsOrder,
+  getKitchenOrders,
+  updateOrderStatus,
+} from '../controllers/orderController.js';
 import { authorize, protect, requireActiveSubscription, requireTenantScope } from '../middleware/auth.js';
 import { requireFields } from '../middleware/validate.js';
 
@@ -18,6 +23,18 @@ router.patch(
   authorize('kitchen_staff', 'waiter', 'receptionist', 'restaurant_owner', 'manager'),
   requireFields(['status']),
   updateOrderStatus
+);
+
+router.delete(
+  '/completed/clear',
+  authorize('kitchen_staff', 'waiter', 'receptionist', 'restaurant_owner', 'manager'),
+  clearCompletedKdsOrders
+);
+
+router.delete(
+  '/:orderId',
+  authorize('kitchen_staff', 'waiter', 'receptionist', 'restaurant_owner', 'manager'),
+  deleteCompletedKdsOrder
 );
 
 export default router;
