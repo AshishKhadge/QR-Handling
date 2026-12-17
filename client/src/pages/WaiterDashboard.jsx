@@ -339,18 +339,22 @@ export default function WaiterDashboard() {
     ['pending', 'escalated'].includes(r.status)
   ).length;
   const readyOrders = activeOrders.filter((o) => o.status === 'ready');
+  const needsWaiterAcceptanceCount = unacceptedCallsCount + readyOrders.length;
 
-  // Repeat alert chime + mobile vibration every 10s while unaccepted table calls remain
+  // Continuously beep & vibrate every 2.2s until the waiter accepts every pending call / ready pickup
   useEffect(() => {
-    if (unacceptedCallsCount === 0) return;
+    if (needsWaiterAcceptanceCount === 0) return;
+
+    playNotificationChime('urgent');
+    triggerMobileVibration([220, 90, 220]);
+
     const repeatBeep = setInterval(() => {
-      if (document.visibilityState === 'visible') {
-        playNotificationChime('urgent');
-        triggerMobileVibration([200, 100, 200]);
-      }
-    }, 10000);
+      playNotificationChime('urgent');
+      triggerMobileVibration([220, 90, 220]);
+    }, 2200);
+
     return () => clearInterval(repeatBeep);
-  }, [unacceptedCallsCount]);
+  }, [needsWaiterAcceptanceCount]);
 
   const waiterNavItems = [
     { id: 'requests', label: 'Incoming Requests', icon: FiBell, badge: pendingOrActiveRequests.length },
@@ -382,13 +386,20 @@ export default function WaiterDashboard() {
             <FiVolume2 className="w-4 h-4" />
           </div>
           <div className="min-w-0">
-            <p className="text-xs font-bold text-[#35251E]">
-              {notifPermission === 'granted' && audioReady
-                ? 'Phone Notifications & Alert Beep Active'
-                : 'Tap to Enable Phone Sound Beep & Mobile Notifications'}
+            <p className="text-xs font-bold text-[#35251E] flex items-center gap-2 flex-wrap">
+              <span>
+                {notifPermission === 'granted' && audioReady
+                  ? 'Phone Notifications & Alert Beep Active'
+                  : 'Tap to Enable Phone Sound Beep & Mobile Notifications'}
+              </span>
+              {needsWaiterAcceptanceCount > 0 && (
+                <span className="px-2 py-0.5 rounded-full bg-red-600 text-white text-[10px] font-bold animate-pulse">
+                  Ringing ({needsWaiterAcceptanceCount} pending acceptance)
+                </span>
+              )}
             </p>
             <p className="text-[11px] text-[#5c4b43] truncate">
-              Beeps, vibrates & pops up on your phone whenever a guest calls waiter or staff.
+              Beeps continuously every 2s until the waiter accepts the request or ready order pickup.
             </p>
           </div>
         </div>
@@ -445,6 +456,39 @@ export default function WaiterDashboard() {
                 <FiX className="w-4 h-4" />
               </button>
             </div>
+          </motion.div>
+        )}
+      </AnimatePresence>
+
+      {/* Prominent Ready Order Pickup Banner when Kitchen marks food Ready */}
+      <AnimatePresence>
+        {readyOrders.length > 0 && (
+          <motion.div
+            initial={{ opacity: 0, y: -10 }}
+            animate={{ opacity: 1, y: 0 }}
+            exit={{ opacity: 0, y: -10 }}
+            className="mb-5 p-4 rounded-2xl bg-emerald-700 text-white border-2 border-[#D5A64A] shadow-md flex flex-wrap items-center justify-between gap-3"
+          >
+            <div className="flex items-center gap-3 min-w-0">
+              <div className="w-10 h-10 rounded-xl bg-[#D5A64A] text-[#35251E] flex items-center justify-center shrink-0 animate-bounce">
+                <FiTruck className="w-5 h-5" />
+              </div>
+              <div className="min-w-0">
+                <p className="text-[10px] uppercase tracking-[0.18em] text-[#FFF4DF] font-bold">
+                  Food Ready at Kitchen Pass • Table {readyOrders[0].tableNumber}
+                </p>
+                <p className="font-serif text-base font-bold truncate">
+                  Order {readyOrders[0].orderNumber} ({readyOrders.length} ready for delivery)
+                </p>
+              </div>
+            </div>
+            <button
+              type="button"
+              onClick={() => markOrderServed(readyOrders[0]._id)}
+              className="px-4 py-2 rounded-xl bg-[#FFF4DF] hover:bg-white text-[#35251E] text-xs font-bold inline-flex items-center gap-1.5 shrink-0"
+            >
+              <FiCheckCircle className="w-4 h-4 text-emerald-700" /> Accept & Mark Served
+            </button>
           </motion.div>
         )}
       </AnimatePresence>
