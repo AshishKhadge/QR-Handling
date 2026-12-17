@@ -376,9 +376,13 @@ export default function ReceptionistDashboard() {
         prev.map((w) => (String(w._id) === String(waiterId) ? { ...w, ...data.waiter } : w))
       );
       addToast({
-        title: `Attendance OTP ${data.otpCode} Sent to ${data.waiter.name}!`,
-        message: 'Waiter can enter this OTP to verify their 6-hour attendance.',
-        type: 'success',
+        title: data.alreadyVerified
+          ? `${data.waiter.name} Already Present (6h Active)`
+          : `Attendance OTP ${data.otpCode} Sent to ${data.waiter.name}!`,
+        message: data.alreadyVerified
+          ? 'No new OTP needed until their current 6-hour shift expires.'
+          : 'Waiter can enter this OTP to verify their 6-hour attendance.',
+        type: data.alreadyVerified ? 'info' : 'success',
       });
     } catch (err) {
       addToast({
@@ -1034,23 +1038,29 @@ export default function ReceptionistDashboard() {
                           )}
                         </div>
 
-                        <button
-                          type="button"
-                          disabled={sendingOtpWaiterId === w._id}
-                          onClick={() => handleSendWaiterAttendanceOtp(w._id, !isPendingSend && !isSentWaiting)}
-                          className="w-full py-2.5 px-3 rounded-xl bg-[#722f37] hover:bg-[#592128] text-[#e8dcc6] text-xs font-semibold inline-flex items-center justify-center gap-1.5 shadow-sm transition disabled:opacity-60"
-                        >
-                          <FiSend className="w-3.5 h-3.5" />
-                          <span>
-                            {sendingOtpWaiterId === w._id
-                              ? 'Sending...'
-                              : isPendingSend
-                              ? 'Send OTP to Waiter'
-                              : isSentWaiting
-                              ? 'Resend Same OTP'
-                              : 'Generate & Send OTP'}
-                          </span>
-                        </button>
+                        {isVerifiedActive ? (
+                          <div className="w-full py-2.5 px-3 rounded-xl bg-emerald-100 text-emerald-800 border border-emerald-300 text-xs font-semibold text-center">
+                            Active 6h Shift • No OTP Needed Until Expiry
+                          </div>
+                        ) : (
+                          <button
+                            type="button"
+                            disabled={sendingOtpWaiterId === w._id}
+                            onClick={() => handleSendWaiterAttendanceOtp(w._id, !isPendingSend && !isSentWaiting)}
+                            className="w-full py-2.5 px-3 rounded-xl bg-[#722f37] hover:bg-[#592128] text-[#e8dcc6] text-xs font-semibold inline-flex items-center justify-center gap-1.5 shadow-sm transition disabled:opacity-60"
+                          >
+                            <FiSend className="w-3.5 h-3.5" />
+                            <span>
+                              {sendingOtpWaiterId === w._id
+                                ? 'Sending...'
+                                : isPendingSend
+                                ? 'Send OTP to Waiter'
+                                : isSentWaiting
+                                ? 'Resend Same OTP'
+                                : 'Generate & Send OTP'}
+                            </span>
+                          </button>
+                        )}
                       </motion.div>
                     );
                   })}

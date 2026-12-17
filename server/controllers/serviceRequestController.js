@@ -371,6 +371,15 @@ export const sendWaiterAttendanceOtp = asyncHandler(async (req, res) => {
   if (!waiter) throw new ApiError(404, 'Waiter not found');
 
   const now = new Date();
+  if (isWaiterAttendanceValid(waiter, now) && !req.body?.force) {
+    return res.json({
+      success: true,
+      alreadyVerified: true,
+      waiter: serializeWaiterForReception(waiter),
+      otpCode: '',
+    });
+  }
+
   if (
     regenerate ||
     !waiter.attendanceOtpCode ||

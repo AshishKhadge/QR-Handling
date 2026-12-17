@@ -36,7 +36,7 @@ import {
 import { formatINR, formatTimeAgo, getSecondsRemaining } from '../utils/format';
 
 export default function WaiterDashboard() {
-  const { user } = useAuth();
+  const { user, refreshSession } = useAuth();
   const { addToast } = useToast();
 
   const [loading, setLoading] = useState(true);
@@ -52,6 +52,9 @@ export default function WaiterDashboard() {
 
   // Waiter 6-Hour Attendance OTP Verification
   const [attendance, setAttendance] = useState(() => user?.attendance || null);
+  const [attendanceSynced, setAttendanceSynced] = useState(
+    () => Boolean(user?.attendance?.isMarked)
+  );
   const [otpDigits, setOtpDigits] = useState(['', '', '', '']);
   const [verifyingOtp, setVerifyingOtp] = useState(false);
   const [otpShakeKey, setOtpShakeKey] = useState(0);
@@ -146,6 +149,7 @@ export default function WaiterDashboard() {
       setActiveOrders(incomingOrders);
       if ('attendance' in data) {
         setAttendance(data.attendance);
+        setAttendanceSynced(true);
       }
     } catch (err) {
       addToast({
@@ -312,7 +316,8 @@ export default function WaiterDashboard() {
       attendance?.expiresAt &&
       new Date(attendance.expiresAt).getTime() > nowTick
   );
-  const needsAttendanceOtp = user?.role === 'waiter' && attendance && !isAttendanceValidNow;
+  const needsAttendanceOtp =
+    user?.role === 'waiter' && attendanceSynced && attendance && !isAttendanceValidNow;
 
   useEffect(() => {
     if (!needsAttendanceOtp) return;
@@ -407,7 +412,9 @@ export default function WaiterDashboard() {
       triggerMobileVibration([140, 60, 220]);
       setTimeout(() => {
         setAttendance(data.attendance);
+        setAttendanceSynced(true);
         setAttendanceSuccessBanner(false);
+        refreshSession?.();
         addToast({
           title: 'Attendance Marked for 6 Hours!',
           message: `Valid until ${new Date(data.expiresAt).toLocaleTimeString([], {
