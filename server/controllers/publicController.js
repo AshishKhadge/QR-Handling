@@ -447,16 +447,8 @@ export const submitCustomerOrder = asyncHandler(async (req, res) => {
 
   const effectiveSessionId = sessionId || table.currentSessionId || `sess_${table._id}_${Date.now()}`;
 
-  // Determine assigned waiter for this table if any
-  let assignedWaiterId = table.assignedWaiterId;
-  if (!assignedWaiterId) {
-    const assignment = await StaffAssignment.findOne({
-      restaurantId: restaurant._id,
-      tableIds: table._id,
-      isActive: true,
-    });
-    assignedWaiterId = assignment?.waiterId || null;
-  }
+  // First-accept, first-serve: orders broadcast to all waiters without pre-assignment
+  const assignedWaiterId = null;
 
   const initialStatus = restaurant.settings?.autoAcceptOrders ? 'accepted' : 'new';
 
@@ -508,7 +500,7 @@ export const submitCustomerOrder = asyncHandler(async (req, res) => {
     restaurantId: restaurant._id,
     branchId: table.branchId,
     recipientRole: 'waiter',
-    recipientUserId: assignedWaiterId,
+    recipientUserId: null,
     tableId: table._id,
     tableNumber: table.tableNumber,
     type: 'new_order',
@@ -545,25 +537,8 @@ export const submitServiceRequest = asyncHandler(async (req, res) => {
     : await Table.findOne({ _id: tableId, restaurantId: restaurant._id });
   if (!table) throw new ApiError(404, 'Table not found');
 
-  // Determine assigned waiter, or pick first active waiter for restaurant
-  let assignedWaiterId = table.assignedWaiterId;
-  if (!assignedWaiterId) {
-    const assignment = await StaffAssignment.findOne({
-      restaurantId: restaurant._id,
-      tableIds: table._id,
-      isActive: true,
-    });
-    assignedWaiterId = assignment?.waiterId || null;
-  }
-  if (!assignedWaiterId) {
-    const availableWaiter = await User.findOne({
-      restaurantId: restaurant._id,
-      role: 'waiter',
-      isActive: true,
-      isAvailable: true,
-    });
-    assignedWaiterId = availableWaiter?._id || null;
-  }
+  // First-accept, first-serve: service requests broadcast equally to all waiters
+  const assignedWaiterId = null;
 
   const slaSeconds = Number(
     restaurant.settings?.escalationSeconds || process.env.SERVICE_REQUEST_SLA_SECONDS || 60
@@ -597,7 +572,7 @@ export const submitServiceRequest = asyncHandler(async (req, res) => {
     restaurantId: restaurant._id,
     branchId: table.branchId,
     recipientRole: 'waiter',
-    recipientUserId: assignedWaiterId,
+    recipientUserId: null,
     tableId: table._id,
     tableNumber: table.tableNumber,
     type: 'service_request',

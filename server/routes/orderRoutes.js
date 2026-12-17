@@ -1,5 +1,6 @@
 import express from 'express';
 import {
+  acceptOrderForDelivery,
   clearCompletedKdsOrders,
   deleteCompletedKdsOrder,
   getKitchenOrders,
@@ -16,6 +17,12 @@ router.get(
   '/',
   authorize('kitchen_staff', 'waiter', 'receptionist', 'restaurant_owner', 'manager', 'super_admin'),
   getKitchenOrders
+);
+
+router.post(
+  '/:orderId/accept-delivery',
+  authorize('waiter', 'receptionist', 'restaurant_owner', 'manager'),
+  acceptOrderForDelivery
 );
 
 router.patch(

@@ -101,6 +101,19 @@ const orderSchema = new mongoose.Schema(
       ref: 'User',
       default: null,
     },
+    deliveryAcceptedById: {
+      type: mongoose.Schema.Types.ObjectId,
+      ref: 'User',
+      default: null,
+    },
+    deliveryAcceptedByName: {
+      type: String,
+      default: '',
+    },
+    deliveryAcceptedAt: {
+      type: Date,
+      default: null,
+    },
     acceptedAt: Date,
     preparingAt: Date,
     readyAt: Date,

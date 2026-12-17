@@ -48,12 +48,26 @@ export const updateOrderStatus = asyncHandler(async (req, res) => {
     throw new ApiError(404, 'Order not found for this restaurant');
   }
 
+  if (status === 'served' && order.deliveryAcceptedById && req.user?.role === 'waiter' && String(order.deliveryAcceptedById) !== String(req.user._id)) {
+    throw new ApiError(
+      403,
+      `Delivery was already accepted by ${order.deliveryAcceptedByName || 'another waiter'}`
+    );
+  }
+
   const now = new Date();
   order.status = status;
   if (status === 'accepted') order.acceptedAt = now;
   if (status === 'preparing') order.preparingAt = now;
   if (status === 'ready') order.readyAt = now;
-  if (status === 'served') order.servedAt = now;
+  if (status === 'served') {
+    order.servedAt = now;
+    if (!order.deliveryAcceptedById && req.user) {
+      order.deliveryAcceptedById = req.user._id;
+      order.deliveryAcceptedByName = req.user.name;
+      order.deliveryAcceptedAt = now;
+    }
+  }
   if (status === 'completed') {
     order.completedAt = now;
     await createInvoiceForOrder({ order });
@@ -138,12 +152,12 @@ export const updateOrderStatus = asyncHandler(async (req, res) => {
     socketEvent: statusMeta.socketEvent,
   });
 
-  // Notify waiter especially when ready or status changes
+  // Notify all waiters on ready/status updates (first-accept, first-serve)
   await dispatchNotification({
     restaurantId: order.restaurantId,
     branchId: order.branchId,
     recipientRole: 'waiter',
-    recipientUserId: order.assignedWaiterId,
+    recipientUserId: null,
     tableId: order.tableId,
     tableNumber: order.tableNumber,
     type: statusMeta.type,
@@ -154,6 +168,65 @@ export const updateOrderStatus = asyncHandler(async (req, res) => {
     socketEvent: statusMeta.socketEvent,
   });
 
+  emitToRoom(`restaurant:${order.restaurantId}:waiter`, 'order:status', payload);
+  emitToRoom(`restaurant:${order.restaurantId}:kitchen`, 'order:status', payload);
+  emitToRoom(`restaurant:${order.restaurantId}:receptionist`, 'order:status', payload);
+  emitToRoom(`restaurant:${order.restaurantId}:owner`, 'order:status', payload);
+  emitToRoom(`table:${order.restaurantId}:${order.tableId}`, 'order:status', payload);
+
+  res.json({ success: true, order });
+});
+
+export const acceptOrderForDelivery = asyncHandler(async (req, res) => {
+  const { orderId } = req.params;
+  const now = new Date();
+
+  const order = await Order.findOneAndUpdate(
+    {
+      _id: orderId,
+      restaurantId: req.tenantId,
+      status: 'ready',
+      deliveryAcceptedById: null,
+    },
+    {
+      $set: {
+        deliveryAcceptedById: req.user._id,
+        deliveryAcceptedByName: req.user.name,
+        deliveryAcceptedAt: now,
+      },
+    },
+    { new: true }
+  );
+
+  if (!order) {
+    const existing = await Order.findOne({ _id: orderId, restaurantId: req.tenantId });
+    if (!existing) {
+      throw new ApiError(404, 'Order not found for this restaurant');
+    }
+    if (existing.deliveryAcceptedById) {
+      throw new ApiError(
+        409,
+        `Order ${existing.orderNumber} was already accepted by ${existing.deliveryAcceptedByName || 'another waiter'}`
+      );
+    }
+    throw new ApiError(
+      400,
+      `Order ${existing.orderNumber} is currently ${existing.status} and cannot be accepted for delivery`
+    );
+  }
+
+  const payload = {
+    order,
+    orderId: order._id,
+    tableId: order.tableId,
+    tableNumber: order.tableNumber,
+    status: order.status,
+    acceptedById: req.user._id,
+    acceptedByName: req.user.name,
+  };
+
+  emitToRoom(`restaurant:${order.restaurantId}:waiter`, 'order:delivery-accepted', payload);
+  emitToRoom(`restaurant:${order.restaurantId}:waiter`, 'order:status', payload);
   emitToRoom(`restaurant:${order.restaurantId}:kitchen`, 'order:status', payload);
   emitToRoom(`restaurant:${order.restaurantId}:receptionist`, 'order:status', payload);
   emitToRoom(`restaurant:${order.restaurantId}:owner`, 'order:status', payload);

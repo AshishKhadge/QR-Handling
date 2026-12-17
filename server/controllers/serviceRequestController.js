@@ -28,8 +28,7 @@ export const getWaiterDashboardData = asyncHandler(async (req, res) => {
       ? await ensureWaiterLoginAttendanceOtp(freshWaiter)
       : { attendance: null };
 
-  const [assignment, requests, activeOrders, allTables] = await Promise.all([
-    StaffAssignment.findOne({ restaurantId, waiterId: userId, isActive: true }).populate('tableIds'),
+  const [requests, activeOrders, allTables] = await Promise.all([
     ServiceRequest.find({ restaurantId })
       .populate('assignedWaiterId', 'name email isAvailable')
       .sort({ createdAt: -1 })
@@ -43,11 +42,6 @@ export const getWaiterDashboardData = asyncHandler(async (req, res) => {
     Table.find({ restaurantId, isActive: true }).sort({ tableNumber: 1 }),
   ]);
 
-  const directTables = allTables.filter(
-    (t) => String(t.assignedWaiterId) === String(userId)
-  );
-  const assignedTables = assignment?.tableIds?.length ? assignment.tableIds : directTables;
-
   const resetByTableId = new Map(
     allTables.map((t) => [String(t._id), t.sessionResetAt ? new Date(t.sessionResetAt) : null])
   );
@@ -58,7 +52,6 @@ export const getWaiterDashboardData = asyncHandler(async (req, res) => {
 
   res.json({
     success: true,
-    assignedTables,
     allTables,
     requests: requests.filter(afterTableReset),
     activeOrders: activeOrders.filter(afterTableReset),
@@ -121,20 +114,36 @@ export const acceptServiceRequest = asyncHandler(async (req, res) => {
   const { requestId } = req.params;
   const now = new Date();
 
-  const reqDoc = await ServiceRequest.findOne({
-    _id: requestId,
-    restaurantId: req.tenantId,
-  });
-  if (!reqDoc) throw new ApiError(404, 'Service request not found');
+  const reqDoc = await ServiceRequest.findOneAndUpdate(
+    {
+      _id: requestId,
+      restaurantId: req.tenantId,
+      status: { $in: ['pending', 'escalated'] },
+    },
+    {
+      $set: {
+        status: 'accepted',
+        acceptedAt: now,
+        assignedWaiterId: req.user._id,
+      },
+    },
+    { new: true }
+  );
 
-  if (!['pending', 'escalated'].includes(reqDoc.status)) {
-    throw new ApiError(400, `Request is already ${reqDoc.status}`);
+  if (!reqDoc) {
+    const existing = await ServiceRequest.findOne({
+      _id: requestId,
+      restaurantId: req.tenantId,
+    }).populate('assignedWaiterId', 'name');
+    if (!existing) throw new ApiError(404, 'Service request not found');
+    const waiterName = existing.assignedWaiterId?.name;
+    throw new ApiError(
+      409,
+      waiterName
+        ? `Request was already accepted by ${waiterName}`
+        : `Request is already ${existing.status}`
+    );
   }
-
-  reqDoc.status = 'accepted';
-  reqDoc.acceptedAt = now;
-  reqDoc.assignedWaiterId = req.user._id;
-  await reqDoc.save();
 
   clearRequestEscalationTimer(reqDoc._id);
 

@@ -7,7 +7,6 @@ import {
   FiCheck,
   FiCheckCircle,
   FiClock,
-  FiGrid,
   FiKey,
   FiLock,
   FiPlay,
@@ -41,7 +40,6 @@ export default function WaiterDashboard() {
   const { addToast } = useToast();
 
   const [loading, setLoading] = useState(true);
-  const [assignedTables, setAssignedTables] = useState([]);
   const [allTables, setAllTables] = useState([]);
   const [requests, setRequests] = useState([]);
   const [activeOrders, setActiveOrders] = useState([]);
@@ -51,6 +49,7 @@ export default function WaiterDashboard() {
   const [notifTick, setNotifTick] = useState(0);
   const [activeSection, setActiveSection] = useState('requests');
   const [liveCallAlert, setLiveCallAlert] = useState(null);
+  const [acceptingOrderId, setAcceptingOrderId] = useState(null);
   const [servingOrderId, setServingOrderId] = useState(null);
 
   // Waiter 6-Hour Attendance OTP Verification
@@ -130,7 +129,10 @@ export default function WaiterDashboard() {
         }
 
         const newlyReadyOrders = incomingOrders.filter(
-          (o) => o.status === 'ready' && !seenReadyOrderIdsRef.current.has(String(o._id))
+          (o) =>
+            o.status === 'ready' &&
+            !o.deliveryAcceptedById &&
+            !seenReadyOrderIdsRef.current.has(String(o._id))
         );
         incomingOrders
           .filter((o) => o.status === 'ready')
@@ -140,14 +142,13 @@ export default function WaiterDashboard() {
           const ord = newlyReadyOrders[0];
           fireWaiterAlert({
             title: `Food Ready • Table ${ord.tableNumber}`,
-            message: `Order ${ord.orderNumber} is ready for pickup at the kitchen pass.`,
+            message: `Order ${ord.orderNumber} is ready at the kitchen pass. First to accept delivers it.`,
             variant: 'order',
             tag: `ord-${ord._id}`,
           });
         }
       }
 
-      setAssignedTables(data.assignedTables || []);
       setAllTables(data.allTables || []);
       setRequests(incomingRequests);
       setActiveOrders(incomingOrders);
@@ -247,7 +248,7 @@ export default function WaiterDashboard() {
     const onOrderReady = (payload) => {
       if (isDuplicateSocketEvent(payload?.eventId)) return;
       if (payload?.order) {
-        if (payload.order.status === 'ready') {
+        if (payload.order.status === 'ready' && !payload.order.deliveryAcceptedById) {
           seenReadyOrderIdsRef.current.add(String(payload.order._id));
         }
         setActiveOrders((prev) => {
@@ -257,12 +258,27 @@ export default function WaiterDashboard() {
             : [payload.order, ...prev];
         });
       }
-      if (payload?.order?.status === 'ready' || !payload?.order) {
+      if (payload?.order?.status === 'ready' && !payload?.order?.deliveryAcceptedById) {
         fireWaiterAlert({
           title: `Food Ready • Table ${payload.tableNumber}`,
           message: payload.message || 'Pick up from kitchen pass.',
           variant: 'order',
           tag: payload?.order?._id ? `ord-${payload.order._id}` : undefined,
+        });
+      }
+    };
+
+    const onOrderDeliveryAccepted = (payload) => {
+      if (payload?.order?._id) {
+        setActiveOrders((prev) =>
+          prev.map((o) => (String(o._id) === String(payload.order._id) ? payload.order : o))
+        );
+      }
+      if (payload?.acceptedById && user?._id && String(payload.acceptedById) !== String(user._id)) {
+        addToast({
+          title: `Order ${payload.order?.orderNumber || ''} Claimed`,
+          message: `${payload.acceptedByName || 'Another waiter'} accepted delivery for Table ${payload.tableNumber}.`,
+          type: 'info',
         });
       }
     };
@@ -296,9 +312,6 @@ export default function WaiterDashboard() {
       if (!updatedTbl?._id) return;
       const tid = String(updatedTbl._id);
       setAllTables((prev) => prev.map((t) => (String(t._id) === tid ? { ...t, ...updatedTbl } : t)));
-      setAssignedTables((prev) =>
-        prev.map((t) => (String(t._id) === tid ? { ...t, ...updatedTbl } : t))
-      );
     };
 
     const onTableUpdated = (payload) => {
@@ -329,6 +342,7 @@ export default function WaiterDashboard() {
     socket.on('order:ready', onOrderReady);
     socket.on('order:new', onOrderReady);
     socket.on('order:status', onOrderReady);
+    socket.on('order:delivery-accepted', onOrderDeliveryAccepted);
     socket.on('attendance:otp-sent', onAttendanceOtpSent);
     socket.on('table:updated', onTableUpdated);
     socket.on('table:reset', onTableUpdated);
@@ -344,6 +358,7 @@ export default function WaiterDashboard() {
       socket.off('order:ready', onOrderReady);
       socket.off('order:new', onOrderReady);
       socket.off('order:status', onOrderReady);
+      socket.off('order:delivery-accepted', onOrderDeliveryAccepted);
       socket.off('attendance:otp-sent', onAttendanceOtpSent);
       socket.off('table:updated', onTableUpdated);
       socket.off('table:reset', onTableUpdated);
@@ -500,6 +515,10 @@ export default function WaiterDashboard() {
       setLiveCallAlert((cur) => (cur && String(cur._id) === String(requestId) ? null : cur));
       addToast({ title: 'Request accepted!', type: 'success' });
     } catch (err) {
+      if (err.response?.status === 409) {
+        setLiveCallAlert((cur) => (cur && String(cur._id) === String(requestId) ? null : cur));
+        loadData();
+      }
       addToast({ title: 'Could not accept', message: err.response?.data?.message, type: 'error' });
     }
   };
@@ -511,6 +530,30 @@ export default function WaiterDashboard() {
       addToast({ title: `Request marked ${status.replace('_', ' ')}`, type: 'success' });
     } catch (err) {
       addToast({ title: 'Update failed', message: err.response?.data?.message, type: 'error' });
+    }
+  };
+
+  const acceptOrderForDelivery = async (orderId) => {
+    try {
+      setAcceptingOrderId(orderId);
+      const { data } = await api.post(`/orders/${orderId}/accept-delivery`);
+      setActiveOrders((prev) => prev.map((o) => (o._id === orderId ? data.order : o)));
+      addToast({
+        title: `Accepted Order ${data.order.orderNumber}!`,
+        message: `Deliver it to Table ${data.order.tableNumber} and tap Delivered.`,
+        type: 'success',
+      });
+    } catch (err) {
+      if (err.response?.status === 409) {
+        loadData();
+      }
+      addToast({
+        title: 'Already Claimed',
+        message: err.response?.data?.message || 'Another waiter accepted this order first.',
+        type: 'warning',
+      });
+    } finally {
+      setAcceptingOrderId(null);
     }
   };
 
@@ -555,9 +598,6 @@ export default function WaiterDashboard() {
       if (data?.table) {
         const tid = String(tableId);
         setAllTables((prev) => prev.map((t) => (String(t._id) === tid ? { ...t, ...data.table } : t)));
-        setAssignedTables((prev) =>
-          prev.map((t) => (String(t._id) === tid ? { ...t, ...data.table } : t))
-        );
       }
       addToast({
         title: `TPIN ${data.tpinCode} Sent to Table ${data.table?.tableNumber}!`,
@@ -575,7 +615,7 @@ export default function WaiterDashboard() {
     }
   };
 
-  const tpinTables = allTables.length ? allTables : assignedTables;
+  const tpinTables = allTables;
   const pendingTpinTables = tpinTables.filter((t) => t.tpinStatus === 'requested' && t.tpinCode);
 
   const pendingOrActiveRequests = requests.filter((r) =>
@@ -585,10 +625,18 @@ export default function WaiterDashboard() {
     ['pending', 'escalated'].includes(r.status)
   ).length;
   const readyOrders = activeOrders.filter((o) => o.status === 'ready');
+  const unclaimedReadyOrders = readyOrders.filter((o) => !o.deliveryAcceptedById);
+  const myAcceptedReadyOrders = readyOrders.filter(
+    (o) => o.deliveryAcceptedById && String(o.deliveryAcceptedById) === String(user?._id)
+  );
+  const otherClaimedReadyOrders = readyOrders.filter(
+    (o) => o.deliveryAcceptedById && String(o.deliveryAcceptedById) !== String(user?._id)
+  );
+  const actionableReadyOrders = [...unclaimedReadyOrders, ...myAcceptedReadyOrders];
   const deliveredOrders = activeOrders.filter(
     (o) => o.status === 'served' || o.status === 'completed'
   );
-  const needsWaiterAcceptanceCount = unacceptedCallsCount + readyOrders.length;
+  const needsWaiterAcceptanceCount = unacceptedCallsCount + unclaimedReadyOrders.length;
 
   // Continuously loop beep alarm & phone vibration until every pending call / ready pickup is accepted
   useEffect(() => {
@@ -604,8 +652,7 @@ export default function WaiterDashboard() {
   const waiterNavItems = [
     { id: 'requests', label: 'Incoming Requests', icon: FiBell, badge: pendingOrActiveRequests.length },
     { id: 'tpin', label: 'Table TPIN Codes', icon: FiKey, badge: pendingTpinTables.length },
-    { id: 'ready', label: 'Ready for Delivery', icon: FiTruck, badge: readyOrders.length },
-    { id: 'tables', label: 'My Assigned Tables', icon: FiGrid, badge: assignedTables.length },
+    { id: 'ready', label: 'Ready for Delivery', icon: FiTruck, badge: actionableReadyOrders.length },
   ];
 
   const showSection = (sec) => activeSection === sec;
@@ -733,49 +780,73 @@ export default function WaiterDashboard() {
 
       {/* Prominent Ready Order Pickup Banner(s) when Kitchen marks food Ready */}
       <AnimatePresence>
-        {readyOrders.length > 0 && (
+        {actionableReadyOrders.length > 0 && (
           <motion.div
             initial={{ opacity: 0, y: -10 }}
             animate={{ opacity: 1, y: 0 }}
             exit={{ opacity: 0, y: -10 }}
             className="mb-5 space-y-2.5"
           >
-            {readyOrders.map((ord) => (
-              <div
-                key={ord._id}
-                className="p-4 rounded-2xl bg-emerald-700 text-white border-2 border-[#D5A64A] shadow-md flex flex-wrap items-center justify-between gap-3"
-              >
-                <div className="flex items-center gap-3 min-w-0">
-                  <div className="w-10 h-10 rounded-xl bg-[#D5A64A] text-[#35251E] flex items-center justify-center shrink-0 animate-bounce">
-                    <FiTruck className="w-5 h-5" />
-                  </div>
-                  <div className="min-w-0">
-                    <p className="text-[10px] uppercase tracking-[0.18em] text-[#FFF4DF] font-bold">
-                      Handed Over from KDS • Deliver to Table {ord.tableNumber}
-                    </p>
-                    <p className="font-serif text-base font-bold truncate">
-                      Order {ord.orderNumber} ({ord.items?.map((i) => `${i.quantity}× ${i.name}`).join(', ')})
-                    </p>
-                  </div>
-                </div>
-                <button
-                  type="button"
-                  disabled={servingOrderId === ord._id}
-                  onClick={() => markOrderServed(ord._id)}
-                  className="px-4 py-2.5 rounded-xl bg-[#FFF4DF] hover:bg-white text-[#35251E] text-xs font-bold inline-flex items-center gap-1.5 shrink-0 disabled:opacity-60"
+            {actionableReadyOrders.map((ord) => {
+              const isAcceptedByMe =
+                ord.deliveryAcceptedById && String(ord.deliveryAcceptedById) === String(user?._id);
+              return (
+                <div
+                  key={ord._id}
+                  className={`p-4 rounded-2xl text-white border-2 border-[#D5A64A] shadow-md flex flex-wrap items-center justify-between gap-3 ${
+                    isAcceptedByMe ? 'bg-emerald-700' : 'bg-[#722f37]'
+                  }`}
                 >
-                  <FiCheckCircle className="w-4 h-4 text-emerald-700" />
-                  {servingOrderId === ord._id ? 'Updating...' : 'Delivered'}
-                </button>
-              </div>
-            ))}
+                  <div className="flex items-center gap-3 min-w-0">
+                    <div
+                      className={`w-10 h-10 rounded-xl bg-[#D5A64A] text-[#35251E] flex items-center justify-center shrink-0 ${
+                        isAcceptedByMe ? '' : 'animate-bounce'
+                      }`}
+                    >
+                      <FiTruck className="w-5 h-5" />
+                    </div>
+                    <div className="min-w-0">
+                      <p className="text-[10px] uppercase tracking-[0.18em] text-[#FFF4DF] font-bold">
+                        {isAcceptedByMe
+                          ? `Accepted by You • Deliver to Table ${ord.tableNumber}`
+                          : `Kitchen Ready (First Accept, First Serve) • Table ${ord.tableNumber}`}
+                      </p>
+                      <p className="font-serif text-base font-bold truncate">
+                        Order {ord.orderNumber} ({ord.items?.map((i) => `${i.quantity}× ${i.name}`).join(', ')})
+                      </p>
+                    </div>
+                  </div>
+                  {isAcceptedByMe ? (
+                    <button
+                      type="button"
+                      disabled={servingOrderId === ord._id}
+                      onClick={() => markOrderServed(ord._id)}
+                      className="px-4 py-2.5 rounded-xl bg-[#FFF4DF] hover:bg-white text-[#35251E] text-xs font-bold inline-flex items-center gap-1.5 shrink-0 disabled:opacity-60"
+                    >
+                      <FiCheckCircle className="w-4 h-4 text-emerald-700" />
+                      {servingOrderId === ord._id ? 'Updating...' : 'Delivered'}
+                    </button>
+                  ) : (
+                    <button
+                      type="button"
+                      disabled={acceptingOrderId === ord._id}
+                      onClick={() => acceptOrderForDelivery(ord._id)}
+                      className="px-4 py-2.5 rounded-xl bg-[#D5A64A] hover:bg-[#c5963a] text-[#35251E] text-xs font-bold inline-flex items-center gap-1.5 shrink-0 disabled:opacity-60"
+                    >
+                      <FiCheck className="w-4 h-4" />
+                      {acceptingOrderId === ord._id ? 'Accepting...' : 'Accept Order'}
+                    </button>
+                  )}
+                </div>
+              );
+            })}
           </motion.div>
         )}
       </AnimatePresence>
 
       {/* Top Controls */}
       <div className="flex flex-wrap items-center justify-between gap-3 mb-6">
-        <div className="flex items-center gap-3">
+        <div className="flex items-center gap-3 flex-wrap">
           <button
             onClick={toggleAvailability}
             className={`px-4 py-2 rounded-xl text-xs font-semibold border transition flex items-center gap-2 ${
@@ -791,8 +862,8 @@ export default function WaiterDashboard() {
             />
             {isAvailable ? 'Status: Available on Floor' : 'Status: Busy / Break'}
           </button>
-          <span className="text-xs text-[#5c4b43]">
-            Assigned Tables: <strong>{assignedTables.map((t) => `T${t.tableNumber}`).join(', ') || 'All Floor'}</strong>
+          <span className="px-3 py-1.5 rounded-xl bg-[#e8dcc6]/70 border border-[#b7a89a]/50 text-xs font-semibold text-[#722f37]">
+            All Floor Tables • First Accept, First Serve
           </span>
           {user?.role === 'waiter' && isAttendanceValidNow && (
             <span className="px-3 py-1.5 rounded-xl bg-emerald-50 border border-emerald-300 text-emerald-800 text-xs font-semibold inline-flex items-center gap-1.5">
@@ -949,49 +1020,115 @@ export default function WaiterDashboard() {
           </div>
           )}
 
-          {/* Right Column: Kitchen Pickups & Assigned Tables */}
-          {(showSection('ready') || showSection('tables')) && (
+          {/* Right Column: Kitchen Pickups (First Accept, First Serve) */}
+          {showSection('ready') && (
           <div className="space-y-5">
-            {showSection('ready') && (
             <div className="bg-[#fbf8f2] border border-[#b7a89a]/50 rounded-2xl p-4">
-              <h3 className="font-serif text-lg font-bold text-[#722f37] mb-3">
-                Ready for Delivery ({readyOrders.length})
-              </h3>
-              {readyOrders.length === 0 ? (
+              <div className="flex flex-wrap items-center justify-between gap-2 mb-3">
+                <h3 className="font-serif text-lg font-bold text-[#722f37]">
+                  Ready for Delivery ({actionableReadyOrders.length})
+                </h3>
+                <span className="text-[11px] font-semibold text-[#5c4b43]">
+                  First waiter to accept delivers the order
+                </span>
+              </div>
+              {actionableReadyOrders.length === 0 ? (
                 <p className="text-xs text-[#5c4b43]">
-                  No dishes waiting at the kitchen pass right now.
+                  No unclaimed dishes waiting at the kitchen pass right now.
                 </p>
               ) : (
                 <div className="space-y-2.5">
-                  {readyOrders.map((order) => (
-                    <div
-                      key={order._id}
-                      className="p-3 rounded-xl bg-emerald-50 border border-emerald-300 space-y-2"
-                    >
-                      <div className="flex items-center justify-between">
-                        <span className="font-bold text-sm text-emerald-900">
-                          Table {order.tableNumber} • {order.orderNumber}
-                        </span>
-                        <span className="text-xs font-semibold text-emerald-800">
-                          {formatINR(order.totalAmountINR)}
+                  {actionableReadyOrders.map((order) => {
+                    const isAcceptedByMe =
+                      order.deliveryAcceptedById &&
+                      String(order.deliveryAcceptedById) === String(user?._id);
+                    return (
+                      <div
+                        key={order._id}
+                        className={`p-3.5 rounded-xl border space-y-2 ${
+                          isAcceptedByMe
+                            ? 'bg-emerald-50 border-emerald-300'
+                            : 'bg-amber-50 border-[#D5A64A]'
+                        }`}
+                      >
+                        <div className="flex items-center justify-between gap-2">
+                          <span className="font-bold text-sm text-[#35251E]">
+                            Table {order.tableNumber} • {order.orderNumber}
+                          </span>
+                          <div className="flex items-center gap-2">
+                            <span
+                              className={`text-[10px] font-bold px-2 py-0.5 rounded-full uppercase ${
+                                isAcceptedByMe
+                                  ? 'bg-emerald-200 text-emerald-900'
+                                  : 'bg-[#722f37] text-[#FFF4DF]'
+                              }`}
+                            >
+                              {isAcceptedByMe ? 'Accepted by You' : 'Unclaimed'}
+                            </span>
+                            <span className="text-xs font-semibold text-[#5c4b43]">
+                              {formatINR(order.totalAmountINR)}
+                            </span>
+                          </div>
+                        </div>
+                        <p className="text-xs text-[#5c4b43]">
+                          {order.items.map((i) => `${i.quantity}× ${i.name}`).join(', ')}
+                        </p>
+                        {isAcceptedByMe ? (
+                          <button
+                            type="button"
+                            disabled={servingOrderId === order._id}
+                            onClick={() => markOrderServed(order._id)}
+                            className="w-full py-2.5 rounded-lg bg-emerald-700 hover:bg-emerald-800 text-white text-xs font-semibold inline-flex items-center justify-center gap-1.5 disabled:opacity-60"
+                          >
+                            <FiCheckCircle className="w-3.5 h-3.5" />
+                            {servingOrderId === order._id
+                              ? 'Updating Status...'
+                              : `Delivered to Table ${order.tableNumber}`}
+                          </button>
+                        ) : (
+                          <button
+                            type="button"
+                            disabled={acceptingOrderId === order._id}
+                            onClick={() => acceptOrderForDelivery(order._id)}
+                            className="w-full py-2.5 rounded-lg bg-[#722f37] hover:bg-[#592128] text-[#FFF4DF] text-xs font-semibold inline-flex items-center justify-center gap-1.5 disabled:opacity-60"
+                          >
+                            <FiCheck className="w-3.5 h-3.5" />
+                            {acceptingOrderId === order._id
+                              ? 'Accepting Order...'
+                              : `Accept Order for Table ${order.tableNumber}`}
+                          </button>
+                        )}
+                      </div>
+                    );
+                  })}
+                </div>
+              )}
+
+              {otherClaimedReadyOrders.length > 0 && (
+                <div className="mt-5 pt-4 border-t border-[#b7a89a]/40">
+                  <h4 className="text-xs font-bold uppercase tracking-wider text-[#5c4b43] mb-2.5">
+                    Picked Up by Teammates ({otherClaimedReadyOrders.length})
+                  </h4>
+                  <div className="space-y-2">
+                    {otherClaimedReadyOrders.map((order) => (
+                      <div
+                        key={order._id}
+                        className="p-2.5 rounded-xl bg-white border border-[#b7a89a]/40 flex items-center justify-between gap-2 text-xs"
+                      >
+                        <div>
+                          <span className="font-bold text-[#35251E]">
+                            Table {order.tableNumber} • {order.orderNumber}
+                          </span>
+                          <p className="text-[11px] text-[#5c4b43]">
+                            {order.items.map((i) => `${i.quantity}× ${i.name}`).join(', ')}
+                          </p>
+                        </div>
+                        <span className="px-2.5 py-1 rounded-full bg-amber-100 text-amber-900 font-semibold text-[10px] shrink-0">
+                          Accepted by {order.deliveryAcceptedByName || 'Waiter'}
                         </span>
                       </div>
-                      <p className="text-xs text-emerald-900">
-                        {order.items.map((i) => `${i.quantity}× ${i.name}`).join(', ')}
-                      </p>
-                      <button
-                        type="button"
-                        disabled={servingOrderId === order._id}
-                        onClick={() => markOrderServed(order._id)}
-                        className="w-full py-2.5 rounded-lg bg-emerald-700 hover:bg-emerald-800 text-white text-xs font-semibold inline-flex items-center justify-center gap-1.5 disabled:opacity-60"
-                      >
-                        <FiCheckCircle className="w-3.5 h-3.5" />
-                        {servingOrderId === order._id
-                          ? 'Updating Status...'
-                          : `Delivered to Table ${order.tableNumber}`}
-                      </button>
-                    </div>
-                  ))}
+                    ))}
+                  </div>
                 </div>
               )}
 
@@ -1021,56 +1158,6 @@ export default function WaiterDashboard() {
                 </div>
               )}
             </div>
-            )}
-
-            {showSection('tables') && (
-            <div className="bg-[#fbf8f2] border border-[#b7a89a]/50 rounded-2xl p-4">
-              <h3 className="font-serif text-lg font-bold text-[#722f37] mb-3">
-                My Assigned Tables
-              </h3>
-              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
-                {assignedTables.map((t) => (
-                  <div
-                    key={t._id}
-                    className="p-3.5 rounded-xl bg-white border border-[#b7a89a]/40 flex flex-col justify-between gap-2.5"
-                  >
-                    <div>
-                      <div className="flex items-center justify-between">
-                        <span className="font-serif font-bold text-base text-[#722f37]">
-                          T{t.tableNumber}
-                        </span>
-                        <StatusBadge status={t.status} />
-                      </div>
-                      <p className="text-[11px] text-[#5c4b43] mt-1">{t.floorZone}</p>
-                    </div>
-                    <div className="p-2 rounded-lg bg-[#e8dcc6]/45 border border-[#b7a89a]/35 flex items-center justify-between gap-2">
-                      <div>
-                        <p className="text-[10px] font-bold uppercase text-[#722f37]">
-                          TPIN: {t.tpinCode && ['requested', 'sent'].includes(t.tpinStatus) ? t.tpinCode : '—'}
-                        </p>
-                        <p className="text-[10px] text-[#5c4b43] capitalize">
-                          {t.tpinStatus && t.tpinStatus !== 'none' ? t.tpinStatus : 'Not requested'}
-                        </p>
-                      </div>
-                      <button
-                        type="button"
-                        disabled={sendingTpinTableId === t._id}
-                        onClick={() => handleSendTableTpin(t._id, false)}
-                        className="px-2.5 py-1.5 rounded-lg bg-[#722f37] text-[#e8dcc6] text-[10px] font-semibold inline-flex items-center gap-1 shrink-0 disabled:opacity-60"
-                      >
-                        <FiSend className="w-3 h-3" />
-                        {t.tpinStatus === 'requested'
-                          ? 'Send'
-                          : t.tpinStatus === 'sent'
-                          ? 'Resend'
-                          : 'Issue PIN'}
-                      </button>
-                    </div>
-                  </div>
-                ))}
-              </div>
-            </div>
-            )}
           </div>
           )}
 
