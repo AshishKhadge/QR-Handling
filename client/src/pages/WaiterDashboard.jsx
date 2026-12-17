@@ -321,6 +321,35 @@ export default function WaiterDashboard() {
       if (payload?.table) syncUpdatedTable(payload.table);
     };
 
+    const applyTableResetOnWaiter = (payload) => {
+      const targetTableId = String(payload?.table?._id || payload?.tableId || '');
+      if (payload?.table) syncUpdatedTable(payload.table);
+      if (targetTableId) {
+        setActiveOrders((prev) => prev.filter((o) => String(o.tableId) !== targetTableId));
+        setRequests((prev) =>
+          prev.map((r) =>
+            String(r.tableId) === targetTableId &&
+            ['pending', 'escalated', 'accepted', 'in_progress'].includes(r.status)
+              ? { ...r, status: 'completed' }
+              : r
+          )
+        );
+        setLiveCallAlert((cur) =>
+          cur && String(cur.tableId) === targetTableId ? null : cur
+        );
+      }
+    };
+
+    const onTableReset = (payload) => {
+      applyTableResetOnWaiter(payload);
+    };
+
+    const onPaymentSuccess = (payload) => {
+      if (payload?.tableReset) {
+        applyTableResetOnWaiter(payload);
+      }
+    };
+
     const onTpinRequested = (payload) => {
       if (isDuplicateSocketEvent(payload?.eventId)) return;
       if (payload?.table) syncUpdatedTable(payload.table);
@@ -348,7 +377,8 @@ export default function WaiterDashboard() {
     socket.on('order:delivery-accepted', onOrderDeliveryAccepted);
     socket.on('attendance:otp-sent', onAttendanceOtpSent);
     socket.on('table:updated', onTableUpdated);
-    socket.on('table:reset', onTableUpdated);
+    socket.on('table:reset', onTableReset);
+    socket.on('payment:success', onPaymentSuccess);
     socket.on('tpin:requested', onTpinRequested);
     socket.on('tpin:sent', onTpinSent);
 
@@ -364,7 +394,8 @@ export default function WaiterDashboard() {
       socket.off('order:delivery-accepted', onOrderDeliveryAccepted);
       socket.off('attendance:otp-sent', onAttendanceOtpSent);
       socket.off('table:updated', onTableUpdated);
-      socket.off('table:reset', onTableUpdated);
+      socket.off('table:reset', onTableReset);
+      socket.off('payment:success', onPaymentSuccess);
       socket.off('tpin:requested', onTpinRequested);
       socket.off('tpin:sent', onTpinSent);
     };

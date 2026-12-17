@@ -715,10 +715,15 @@ export const collectBillAndSettle = asyncHandler(async (req, res) => {
     invoices.push(inv);
   }
 
+  // Fallback: if orders were already marked paid before Bill Collected, gather them for receipt summary
+  const sittingOrdersForSummary = settledOrders.length
+    ? settledOrders
+    : await Order.find(sittingFilter).sort({ createdAt: 1 });
+
   const settledBillSummary = buildConsolidatedBillSummary({
     restaurant,
     table,
-    settledOrders,
+    settledOrders: sittingOrdersForSummary,
     invoices,
     tipINR: cleanTipINR,
     paymentMethod: cleanMethod,
@@ -746,13 +751,14 @@ export const collectBillAndSettle = asyncHandler(async (req, res) => {
   await reqDoc.save();
 
   const targetSessionId =
-    reqDoc.sessionId || settledOrders[0]?.sessionId || table.currentSessionId || '';
+    reqDoc.sessionId || sittingOrdersForSummary[0]?.sessionId || table.currentSessionId || '';
 
   const resetResult = await resetTableAfterOverallPayment({
     restaurantId: req.tenantId,
     tableId: table._id,
     settledSessionId: targetSessionId,
     settledBill: settledBillSummary,
+    forceReset: true,
   });
 
   const populatedReq = await ServiceRequest.findById(reqDoc._id).populate(

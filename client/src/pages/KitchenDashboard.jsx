@@ -166,10 +166,24 @@ export default function KitchenDashboard() {
       setOrders((prev) => prev.filter((o) => !['completed', 'served'].includes(o.status)));
     };
 
+    const onTableReset = (payload) => {
+      const targetTableId = String(payload?.table?._id || payload?.tableId || '');
+      if (!targetTableId) return;
+      setOrders((prev) =>
+        prev.map((o) =>
+          String(o.tableId) === targetTableId &&
+          ['new', 'accepted', 'preparing', 'ready', 'served'].includes(o.status)
+            ? { ...o, status: 'completed', paymentStatus: 'paid' }
+            : o
+        )
+      );
+    };
+
     socket.on('order:new', onNewOrder);
     socket.on('order:status', onOrderStatus);
     socket.on('order:kds-deleted', onOrderKdsDeleted);
     socket.on('orders:kds-cleared', onOrdersKdsCleared);
+    socket.on('table:reset', onTableReset);
 
     return () => {
       socket.off('connect', join);
@@ -177,6 +191,7 @@ export default function KitchenDashboard() {
       socket.off('order:status', onOrderStatus);
       socket.off('order:kds-deleted', onOrderKdsDeleted);
       socket.off('orders:kds-cleared', onOrdersKdsCleared);
+      socket.off('table:reset', onTableReset);
     };
   }, [user?.restaurantId]);
 

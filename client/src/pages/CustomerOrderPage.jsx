@@ -193,16 +193,28 @@ export default function CustomerOrderPage() {
     const freshSess = `sess_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`;
     localStorage.setItem(sessionStorageKey, freshSess);
     setSessionId(freshSess);
+    setCart([]);
+    setCartOpen(false);
     setSessionOrders([]);
     setServiceRequests([]);
     setLatestInvoice(null);
     setInvoicesByOrderId({});
+    setTpinModalOpen(false);
     setTpinStatus('idle');
     setReceivedTpin('');
     setTpinDigits(['', '', '', '']);
     lastAnnouncedTpinRef.current = '';
     setTable((prev) =>
-      updatedTable || (prev ? { ...prev, status: 'available', activeOrderId: null, tpinStatus: 'none' } : prev)
+      updatedTable ||
+      (prev
+        ? {
+            ...prev,
+            status: 'available',
+            activeOrderId: null,
+            tpinStatus: 'none',
+            tpinCode: '',
+          }
+        : prev)
     );
     if (announce) {
       addToast({

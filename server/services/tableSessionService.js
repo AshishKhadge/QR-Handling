@@ -30,6 +30,7 @@ export const resetTableAfterOverallPayment = async ({
   tableId,
   settledSessionId = '',
   settledBill = null,
+  forceReset = false,
 }) => {
   const table = await Table.findOne({ _id: tableId, restaurantId });
   if (!table) {
@@ -48,18 +49,18 @@ export const resetTableAfterOverallPayment = async ({
     }),
   ]);
 
-  if (remainingUnpaid > 0 || paidInSitting === 0) {
+  if (!forceReset && (remainingUnpaid > 0 || paidInSitting === 0)) {
     return { table, tableReset: false, remainingUnpaid };
   }
 
   const now = new Date();
 
-  // Complete any served orders and open service requests for this table sitting
+  // Complete all active sitting orders and open service requests for this table sitting
   await Promise.all([
     Order.updateMany(
       {
         ...sittingFilter,
-        status: 'served',
+        status: { $in: ['new', 'accepted', 'preparing', 'ready', 'served'] },
       },
       {
         $set: { status: 'completed', completedAt: now },
@@ -108,7 +109,10 @@ export const resetTableAfterOverallPayment = async ({
   emitToRoom(`restaurant:${restaurantId}:receptionist`, 'table:updated', resetPayload);
   emitToRoom(`restaurant:${restaurantId}:receptionist`, 'table:reset', resetPayload);
   emitToRoom(`restaurant:${restaurantId}:owner`, 'table:updated', resetPayload);
+  emitToRoom(`restaurant:${restaurantId}:owner`, 'table:reset', resetPayload);
   emitToRoom(`restaurant:${restaurantId}:waiter`, 'table:updated', resetPayload);
+  emitToRoom(`restaurant:${restaurantId}:waiter`, 'table:reset', resetPayload);
+  emitToRoom(`restaurant:${restaurantId}:kitchen`, 'table:reset', resetPayload);
   emitToRoom(`table:${restaurantId}:${table._id}`, 'table:reset', resetPayload);
   emitToRoom(`table:${restaurantId}:${table._id}`, 'table:updated', resetPayload);
 
