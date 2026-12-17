@@ -104,7 +104,7 @@ export default function OwnerDashboard() {
     password: 'Password@123',
     phone: '',
     role: 'waiter',
-    shift: 'Evening',
+    shift: 'Morning',
   });
   const [assignModalWaiter, setAssignModalWaiter] = useState(null);
   const [assignTableIds, setAssignTableIds] = useState([]);
@@ -449,7 +449,7 @@ export default function OwnerDashboard() {
         password: 'Password@123',
         phone: '',
         role: 'waiter',
-        shift: 'Evening',
+        shift: 'Morning',
       });
       addToast({ title: 'Staff account created', type: 'success' });
     } catch (err) {
@@ -1790,12 +1790,17 @@ export default function OwnerDashboard() {
               <option value="receptionist">Receptionist</option>
               <option value="manager">Manager</option>
             </select>
-            <input
+            <select
               value={staffForm.shift}
               onChange={(e) => setStaffForm((s) => ({ ...s, shift: e.target.value }))}
-              placeholder="Shift (e.g., Evening)"
+              aria-label="Staff Shift"
               className="px-3.5 py-2.5 rounded-xl bg-white border border-[#b7a89a]/60"
-            />
+            >
+              <option value="Morning">Morning</option>
+              <option value="Afternoon">Afternoon</option>
+              <option value="Evening">Evening</option>
+              <option value="Night">Night</option>
+            </select>
           </div>
           <input
             type="password"
