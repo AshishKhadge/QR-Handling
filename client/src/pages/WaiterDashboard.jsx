@@ -2,13 +2,17 @@ import React, { useEffect, useRef, useState } from 'react';
 import { AnimatePresence, motion } from 'framer-motion';
 import {
   FiAlertCircle,
+  FiAlertTriangle,
   FiBell,
   FiCheck,
   FiCheckCircle,
   FiClock,
   FiGrid,
+  FiLock,
   FiPlay,
   FiRefreshCw,
+  FiSend,
+  FiShield,
   FiTruck,
   FiX,
 } from 'react-icons/fi';
@@ -45,6 +49,16 @@ export default function WaiterDashboard() {
   const [activeSection, setActiveSection] = useState('requests');
   const [liveCallAlert, setLiveCallAlert] = useState(null);
   const [servingOrderId, setServingOrderId] = useState(null);
+
+  // Waiter 6-Hour Attendance OTP Verification
+  const [attendance, setAttendance] = useState(() => user?.attendance || null);
+  const [otpDigits, setOtpDigits] = useState(['', '', '', '']);
+  const [verifyingOtp, setVerifyingOtp] = useState(false);
+  const [otpShakeKey, setOtpShakeKey] = useState(0);
+  const [otpErrorPopup, setOtpErrorPopup] = useState({ open: false, title: '', message: '' });
+  const [attendanceSuccessBanner, setAttendanceSuccessBanner] = useState(false);
+  const otpInputRefs = useRef([]);
+  const lastAnnouncedAttOtpRef = useRef('');
 
   const initialLoadDoneRef = useRef(false);
   const seenRequestIdsRef = useRef(new Set());
@@ -130,6 +144,9 @@ export default function WaiterDashboard() {
       setAssignedTables(data.assignedTables || []);
       setRequests(incomingRequests);
       setActiveOrders(incomingOrders);
+      if ('attendance' in data) {
+        setAttendance(data.attendance);
+      }
     } catch (err) {
       addToast({
         title: 'Failed to load waiter desk',
@@ -242,6 +259,31 @@ export default function WaiterDashboard() {
       }
     };
 
+    const onAttendanceOtpSent = (payload) => {
+      if (payload?.waiterId && user?._id && String(payload.waiterId) !== String(user._id)) return;
+      if (payload?.attendance) {
+        setAttendance(payload.attendance);
+      } else if (payload?.otpCode) {
+        setAttendance((prev) => ({
+          ...(prev || {}),
+          status: 'sent',
+          isMarked: false,
+          otpCode: String(payload.otpCode),
+        }));
+      }
+      const code = String(payload?.otpCode || payload?.attendance?.otpCode || '');
+      if (code && lastAnnouncedAttOtpRef.current !== code) {
+        lastAnnouncedAttOtpRef.current = code;
+        playNotificationChime('default');
+        triggerMobileVibration([180, 80, 180]);
+        addToast({
+          title: 'Attendance OTP Received!',
+          message: `Reception sent your 4-digit OTP (${code}). Enter it to mark attendance for 6 hours.`,
+          type: 'success',
+        });
+      }
+    };
+
     socket.on('request:new', onRequestNew);
     socket.on('request:assigned', onRequestNew);
     socket.on('request:updated', onRequestUpdate);
@@ -249,6 +291,7 @@ export default function WaiterDashboard() {
     socket.on('order:ready', onOrderReady);
     socket.on('order:new', onOrderReady);
     socket.on('order:status', onOrderReady);
+    socket.on('attendance:otp-sent', onAttendanceOtpSent);
 
     return () => {
       socket.off('connect', join);
@@ -259,8 +302,147 @@ export default function WaiterDashboard() {
       socket.off('order:ready', onOrderReady);
       socket.off('order:new', onOrderReady);
       socket.off('order:status', onOrderReady);
+      socket.off('attendance:otp-sent', onAttendanceOtpSent);
     };
-  }, [user?.restaurantId]);
+  }, [user?.restaurantId, user?._id]);
+
+  // Poll attendance status every 2.5s while waiter is awaiting OTP from Reception (ensures Vercel serverless sync)
+  const isAttendanceValidNow = Boolean(
+    attendance?.isMarked &&
+      attendance?.expiresAt &&
+      new Date(attendance.expiresAt).getTime() > nowTick
+  );
+  const needsAttendanceOtp = user?.role === 'waiter' && attendance && !isAttendanceValidNow;
+
+  useEffect(() => {
+    if (!needsAttendanceOtp) return;
+    const pollAtt = setInterval(async () => {
+      if (document.visibilityState !== 'visible') return;
+      try {
+        const { data } = await api.get('/service-requests/waiter/attendance');
+        if (data?.attendance) {
+          setAttendance(data.attendance);
+          const code = data.attendance.otpCode;
+          if (
+            data.attendance.status === 'sent' &&
+            code &&
+            lastAnnouncedAttOtpRef.current !== code
+          ) {
+            lastAnnouncedAttOtpRef.current = code;
+            playNotificationChime('default');
+            triggerMobileVibration([180, 80, 180]);
+            addToast({
+              title: 'Attendance OTP Received!',
+              message: `Reception sent OTP ${code}. Enter it to mark your 6-hour attendance.`,
+              type: 'success',
+            });
+          }
+        }
+      } catch {
+        // silent background check
+      }
+    }, 2500);
+    return () => clearInterval(pollAtt);
+  }, [needsAttendanceOtp]);
+
+  const handleOtpDigitChange = (index, rawValue) => {
+    const clean = rawValue.replace(/\D/g, '');
+    if (!clean) {
+      setOtpDigits((prev) => {
+        const next = [...prev];
+        next[index] = '';
+        return next;
+      });
+      return;
+    }
+    if (clean.length > 1) {
+      const chars = clean.slice(0, 4).split('');
+      setOtpDigits((prev) => {
+        const next = [...prev];
+        for (let i = 0; i < 4; i++) {
+          if (chars[i]) next[i] = chars[i];
+        }
+        return next;
+      });
+      otpInputRefs.current[Math.min(3, chars.length - 1)]?.focus();
+      return;
+    }
+    setOtpDigits((prev) => {
+      const next = [...prev];
+      next[index] = clean;
+      return next;
+    });
+    if (index < 3) otpInputRefs.current[index + 1]?.focus();
+  };
+
+  const handleOtpKeyDown = (index, e) => {
+    if (e.key === 'Backspace' && !otpDigits[index] && index > 0) {
+      otpInputRefs.current[index - 1]?.focus();
+    }
+  };
+
+  const handleVerifyAttendanceOtp = async (e) => {
+    if (e?.preventDefault) e.preventDefault();
+    const code = otpDigits.join('').trim();
+    if (code.length !== 4) {
+      playNotificationChime('default');
+      setOtpShakeKey((k) => k + 1);
+      setOtpErrorPopup({
+        open: true,
+        title: 'Incomplete Attendance OTP',
+        message: 'Please enter all 4 digits of the Attendance OTP sent by Reception.',
+      });
+      return;
+    }
+
+    try {
+      setVerifyingOtp(true);
+      const { data } = await api.post('/service-requests/waiter/attendance/verify', {
+        otpCode: code,
+      });
+      setOtpDigits(['', '', '', '']);
+      lastAnnouncedAttOtpRef.current = '';
+      setAttendanceSuccessBanner(true);
+      playNotificationChime('order');
+      triggerMobileVibration([140, 60, 220]);
+      setTimeout(() => {
+        setAttendance(data.attendance);
+        setAttendanceSuccessBanner(false);
+        addToast({
+          title: 'Attendance Marked for 6 Hours!',
+          message: `Valid until ${new Date(data.expiresAt).toLocaleTimeString([], {
+            hour: '2-digit',
+            minute: '2-digit',
+          })}.`,
+          type: 'success',
+        });
+      }, 1300);
+    } catch (err) {
+      playNotificationChime('default');
+      setOtpShakeKey((k) => k + 1);
+      setOtpErrorPopup({
+        open: true,
+        title:
+          err.response?.data?.code === 'ATTENDANCE_OTP_NOT_SENT'
+            ? 'Waiting for Reception'
+            : 'Wrong Attendance OTP!',
+        message:
+          err.response?.data?.message ||
+          'The 4-digit Attendance OTP you entered does not match the code sent by Reception.',
+      });
+    } finally {
+      setVerifyingOtp(false);
+    }
+  };
+
+  const formatRemainingAttendance = () => {
+    if (!attendance?.expiresAt) return '';
+    const diff = new Date(attendance.expiresAt).getTime() - nowTick;
+    if (diff <= 0) return 'Expired';
+    const h = Math.floor(diff / 3600000);
+    const m = Math.floor((diff % 3600000) / 60000);
+    return `${h}h ${m}m left`;
+  };
 
   const acceptRequest = async (requestId) => {
     try {
@@ -465,6 +647,12 @@ export default function WaiterDashboard() {
           <span className="text-xs text-[#5c4b43]">
             Assigned Tables: <strong>{assignedTables.map((t) => `T${t.tableNumber}`).join(', ') || 'All Floor'}</strong>
           </span>
+          {user?.role === 'waiter' && isAttendanceValidNow && (
+            <span className="px-3 py-1.5 rounded-xl bg-emerald-50 border border-emerald-300 text-emerald-800 text-xs font-semibold inline-flex items-center gap-1.5">
+              <FiShield className="w-3.5 h-3.5 text-emerald-600" />
+              Present • {formatRemainingAttendance()}
+            </span>
+          )}
         </div>
 
         <button
@@ -715,6 +903,233 @@ export default function WaiterDashboard() {
           )}
         </div>
       )}
+
+      {/* Animated Waiter Attendance OTP Verification Overlay (Valid 6 Hours From Entry) */}
+      <AnimatePresence>
+        {(needsAttendanceOtp || attendanceSuccessBanner) && (
+          <motion.div
+            initial={{ opacity: 0 }}
+            animate={{ opacity: 1 }}
+            exit={{ opacity: 0 }}
+            className="fixed inset-0 z-50 bg-[#35251E]/65 backdrop-blur-sm flex items-end sm:items-center justify-center p-0 sm:p-4"
+          >
+            <motion.div
+              initial={{ opacity: 0, y: 48, scale: 0.94 }}
+              animate={{ opacity: 1, y: 0, scale: 1 }}
+              exit={{ opacity: 0, y: 36, scale: 0.94 }}
+              transition={{ type: 'spring', stiffness: 320, damping: 26 }}
+              className="w-full sm:max-w-md bg-[#FFFDF8] rounded-t-3xl sm:rounded-3xl border border-[#b7a89a]/50 shadow-2xl overflow-hidden"
+            >
+              <div className="bg-gradient-to-r from-[#722f37] to-[#592128] px-5 py-4 text-[#e8dcc6] flex items-center gap-3">
+                <motion.div
+                  animate={
+                    attendanceSuccessBanner
+                      ? { scale: [1, 1.2, 1], rotate: [0, 8, -8, 0] }
+                      : { scale: [1, 1.08, 1] }
+                  }
+                  transition={{ duration: 1.8, repeat: Infinity }}
+                  className="w-11 h-11 rounded-xl bg-[#e8dcc6]/15 border border-[#e8dcc6]/30 flex items-center justify-center text-[#D5A64A]"
+                >
+                  <FiShield className="w-5 h-5" />
+                </motion.div>
+                <div>
+                  <p className="text-[10px] uppercase tracking-[0.18em] text-[#e8dcc6]/80 font-semibold">
+                    {user?.name} • 6-Hour Shift Check-In
+                  </p>
+                  <h3 className="font-display text-lg font-bold text-[#FFFDF8]">
+                    Waiter Attendance OTP
+                  </h3>
+                </div>
+              </div>
+
+              {attendanceSuccessBanner ? (
+                <motion.div
+                  initial={{ opacity: 0, scale: 0.86 }}
+                  animate={{ opacity: 1, scale: 1 }}
+                  className="p-7 text-center space-y-3"
+                >
+                  <motion.div
+                    initial={{ scale: 0 }}
+                    animate={{ scale: 1 }}
+                    transition={{ type: 'spring', stiffness: 380, damping: 18 }}
+                    className="w-16 h-16 mx-auto rounded-2xl bg-emerald-100 border border-emerald-300 text-emerald-700 flex items-center justify-center"
+                  >
+                    <FiCheckCircle className="w-9 h-9" />
+                  </motion.div>
+                  <h4 className="font-display text-xl font-bold text-emerald-800">
+                    Attendance Marked!
+                  </h4>
+                  <p className="text-xs text-[#5c4b43]">
+                    Verified cleanly. Your shift attendance is valid for the next 6 hours.
+                  </p>
+                </motion.div>
+              ) : (
+                <form onSubmit={handleVerifyAttendanceOtp} className="p-5 space-y-4">
+                  <AnimatePresence mode="wait">
+                    {attendance?.status === 'sent' && attendance?.otpCode ? (
+                      <motion.div
+                        key="att-otp-received"
+                        initial={{ opacity: 0, y: -10, scale: 0.94 }}
+                        animate={{ opacity: 1, y: 0, scale: 1 }}
+                        exit={{ opacity: 0, scale: 0.95 }}
+                        transition={{ type: 'spring', stiffness: 350, damping: 24 }}
+                        className="p-3.5 rounded-2xl bg-emerald-50 border border-emerald-300 shadow-sm"
+                      >
+                        <div className="flex items-center justify-between gap-2 text-emerald-800">
+                          <span className="text-xs font-bold inline-flex items-center gap-1.5">
+                            <FiCheckCircle className="w-4 h-4 shrink-0" />
+                            OTP Received from Reception!
+                          </span>
+                          <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-emerald-600 text-white uppercase">
+                            6h Valid
+                          </span>
+                        </div>
+                        <p className="text-[11px] text-emerald-700 mt-1">
+                          Enter this 4-digit OTP below to mark your attendance:
+                        </p>
+                        <div className="mt-2.5 flex items-center justify-center gap-2">
+                          {String(attendance.otpCode)
+                            .split('')
+                            .map((d, i) => (
+                              <motion.span
+                                key={`${d}-${i}`}
+                                initial={{ scale: 0.6, opacity: 0 }}
+                                animate={{ scale: 1, opacity: 1 }}
+                                transition={{ delay: i * 0.07, type: 'spring', stiffness: 350 }}
+                                className="w-10 h-11 rounded-xl bg-white border border-emerald-300 text-emerald-900 font-mono text-xl font-extrabold flex items-center justify-center shadow-xs"
+                              >
+                                {d}
+                              </motion.span>
+                            ))}
+                        </div>
+                      </motion.div>
+                    ) : (
+                      <motion.div
+                        key="att-otp-waiting"
+                        initial={{ opacity: 0, y: 8 }}
+                        animate={{ opacity: 1, y: 0 }}
+                        exit={{ opacity: 0, y: -8 }}
+                        className="p-3.5 rounded-2xl bg-[#FFF4DF] border border-[#D5A64A]/60"
+                      >
+                        <div className="flex items-start gap-3">
+                          <motion.div
+                            animate={{ rotate: [0, 12, -12, 0] }}
+                            transition={{ duration: 2.2, repeat: Infinity }}
+                            className="w-8 h-8 rounded-lg bg-[#D5A64A]/20 text-[#8a6116] flex items-center justify-center shrink-0 mt-0.5"
+                          >
+                            <FiSend className="w-4 h-4" />
+                          </motion.div>
+                          <div className="flex-1">
+                            <p className="text-xs font-bold text-[#35251E]">
+                              Attendance OTP Generated at Reception
+                            </p>
+                            <p className="text-[11px] text-[#5c4b43] mt-0.5 leading-relaxed">
+                              Your login generated a 4-digit OTP on the Receptionist Dashboard. Wait for Reception to click <strong>Send OTP</strong>, then enter it below.
+                            </p>
+                          </div>
+                        </div>
+                      </motion.div>
+                    )}
+                  </AnimatePresence>
+
+                  <div>
+                    <label className="text-xs font-semibold text-[#5c4b43] inline-flex items-center gap-1.5 mb-2">
+                      <FiLock className="w-3.5 h-3.5 text-[#722f37]" />
+                      Enter 4-Digit Attendance OTP
+                    </label>
+                    <motion.div
+                      key={otpShakeKey}
+                      animate={
+                        otpShakeKey > 0 ? { x: [0, -12, 12, -9, 9, -5, 5, 0] } : { x: 0 }
+                      }
+                      transition={{ duration: 0.42 }}
+                      className="grid grid-cols-4 gap-3"
+                    >
+                      {otpDigits.map((digit, idx) => (
+                        <motion.input
+                          key={idx}
+                          ref={(el) => {
+                            otpInputRefs.current[idx] = el;
+                          }}
+                          type="tel"
+                          inputMode="numeric"
+                          maxLength={4}
+                          value={digit}
+                          animate={digit ? { scale: [1, 1.07, 1] } : { scale: 1 }}
+                          transition={{ duration: 0.2 }}
+                          onChange={(e) => handleOtpDigitChange(idx, e.target.value)}
+                          onKeyDown={(e) => handleOtpKeyDown(idx, e)}
+                          placeholder="•"
+                          aria-label={`Attendance OTP digit ${idx + 1}`}
+                          className={`h-14 rounded-2xl text-center font-mono text-2xl font-extrabold border-2 transition-colors focus:outline-none ${
+                            digit
+                              ? 'bg-white border-[#722f37] text-[#35251E] shadow-sm'
+                              : 'bg-[#F8F1E7] border-[#b7a89a]/70 text-[#35251E] focus:border-[#722f37] focus:bg-white'
+                          }`}
+                        />
+                      ))}
+                    </motion.div>
+                  </div>
+
+                  <button
+                    type="submit"
+                    disabled={verifyingOtp}
+                    className="w-full py-3.5 rounded-xl bg-[#722f37] hover:bg-[#592128] text-[#e8dcc6] font-semibold text-sm shadow-wine disabled:opacity-60 inline-flex items-center justify-center gap-2"
+                  >
+                    <FiCheckCircle className="w-4 h-4" />
+                    {verifyingOtp ? 'Verifying OTP...' : 'Mark Attendance (Valid 6 Hours)'}
+                  </button>
+                </form>
+              )}
+            </motion.div>
+          </motion.div>
+        )}
+      </AnimatePresence>
+
+      {/* Animated Wrong Attendance OTP Error Popup */}
+      <AnimatePresence>
+        {otpErrorPopup.open && (
+          <motion.div
+            initial={{ opacity: 0 }}
+            animate={{ opacity: 1 }}
+            exit={{ opacity: 0 }}
+            className="fixed inset-0 z-[70] bg-black/60 backdrop-blur-xs flex items-center justify-center p-4"
+          >
+            <motion.div
+              initial={{ opacity: 0, scale: 0.78, y: 20 }}
+              animate={{ opacity: 1, scale: 1, y: 0 }}
+              exit={{ opacity: 0, scale: 0.85, y: 16 }}
+              transition={{ type: 'spring', stiffness: 420, damping: 24 }}
+              className="w-full max-w-sm bg-[#FFFDF8] rounded-3xl border-2 border-red-300 shadow-2xl p-6 text-center"
+            >
+              <motion.div
+                animate={{ rotate: [0, -14, 14, -10, 10, -4, 4, 0], scale: [1, 1.1, 1] }}
+                transition={{ duration: 0.6 }}
+                className="w-16 h-16 mx-auto rounded-2xl bg-red-100 border border-red-200 text-red-600 flex items-center justify-center"
+              >
+                <FiAlertTriangle className="w-8 h-8" />
+              </motion.div>
+              <h3 className="font-display text-xl font-bold text-[#722f37] mt-4">
+                {otpErrorPopup.title || 'Wrong Attendance OTP!'}
+              </h3>
+              <p className="text-xs sm:text-sm text-[#5c4b43] mt-2 leading-relaxed">
+                {otpErrorPopup.message}
+              </p>
+              <button
+                type="button"
+                onClick={() => {
+                  setOtpErrorPopup({ open: false, title: '', message: '' });
+                  setOtpDigits(['', '', '', '']);
+                  setTimeout(() => otpInputRefs.current[0]?.focus(), 80);
+                }}
+                className="mt-5 w-full py-3 rounded-xl bg-red-600 hover:bg-red-700 text-white font-semibold text-xs sm:text-sm shadow-sm"
+              >
+                Try Entering Again
+              </button>
+            </motion.div>
+          </motion.div>
+        )}
+      </AnimatePresence>
     </DashboardLayout>
   );
 }

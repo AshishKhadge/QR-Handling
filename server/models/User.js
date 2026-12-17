@@ -78,6 +78,31 @@ const userSchema = new mongoose.Schema(
       type: Date,
       default: Date.now,
     },
+    attendanceOtpCode: {
+      type: String,
+      default: '',
+    },
+    attendanceOtpStatus: {
+      type: String,
+      enum: ['none', 'generated', 'sent', 'verified'],
+      default: 'none',
+    },
+    attendanceOtpGeneratedAt: {
+      type: Date,
+      default: null,
+    },
+    attendanceOtpSentAt: {
+      type: Date,
+      default: null,
+    },
+    attendanceVerifiedAt: {
+      type: Date,
+      default: null,
+    },
+    attendanceExpiresAt: {
+      type: Date,
+      default: null,
+    },
     resetPasswordToken: String,
     resetPasswordExpires: Date,
   },

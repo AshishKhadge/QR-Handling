@@ -4,9 +4,12 @@ import {
   assignWaiterToRequest,
   generateOrSendTableTpin,
   getReceptionistDashboardData,
+  getWaiterAttendanceStatus,
   getWaiterDashboardData,
+  sendWaiterAttendanceOtp,
   toggleWaiterAvailability,
   updateServiceRequestStatus,
+  verifyWaiterAttendanceOtp,
 } from '../controllers/serviceRequestController.js';
 import {
   authorize,
@@ -60,6 +63,21 @@ router.post(
   '/tables/:tableId/tpin/send',
   authorize('receptionist', 'restaurant_owner', 'manager'),
   generateOrSendTableTpin
+);
+router.get(
+  '/waiter/attendance',
+  authorize('waiter', 'restaurant_owner', 'manager'),
+  getWaiterAttendanceStatus
+);
+router.post(
+  '/waiter/attendance/verify',
+  authorize('waiter'),
+  verifyWaiterAttendanceOtp
+);
+router.post(
+  '/waiters/:waiterId/attendance/send',
+  authorize('receptionist', 'restaurant_owner', 'manager'),
+  sendWaiterAttendanceOtp
 );
 
 export default router;

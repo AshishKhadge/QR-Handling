@@ -4,15 +4,28 @@ import User from '../models/User.js';
 import Table from '../models/Table.js';
 import StaffAssignment from '../models/StaffAssignment.js';
 import Order from '../models/Order.js';
+import WaiterAttendance from '../models/WaiterAttendance.js';
 import { ApiError, asyncHandler } from '../middleware/errorHandler.js';
 import { clearRequestEscalationTimer, sweepOverdueRequests } from '../services/escalationService.js';
 import { dispatchNotification } from '../services/notificationService.js';
+import {
+  ATTENDANCE_VALIDITY_MS,
+  buildWaiterAttendanceClientView,
+  ensureWaiterLoginAttendanceOtp,
+  serializeWaiterForReception,
+} from '../services/attendanceService.js';
 import { emitToRoom } from '../sockets/index.js';
 
 export const getWaiterDashboardData = asyncHandler(async (req, res) => {
   const restaurantId = req.tenantId;
   const userId = req.user._id;
   await sweepOverdueRequests(restaurantId);
+
+  const freshWaiter = await User.findById(userId);
+  const attResult =
+    freshWaiter && freshWaiter.role === 'waiter'
+      ? await ensureWaiterLoginAttendanceOtp(freshWaiter)
+      : { attendance: null };
 
   const [assignment, requests, activeOrders, allTables] = await Promise.all([
     StaffAssignment.findOne({ restaurantId, waiterId: userId, isActive: true }).populate('tableIds'),
@@ -48,6 +61,7 @@ export const getWaiterDashboardData = asyncHandler(async (req, res) => {
     allTables,
     requests: requests.filter(afterTableReset),
     activeOrders: activeOrders.filter(afterTableReset),
+    attendance: attResult.attendance,
   });
 });
 
@@ -55,7 +69,7 @@ export const getReceptionistDashboardData = asyncHandler(async (req, res) => {
   const restaurantId = req.tenantId;
   await sweepOverdueRequests(restaurantId);
 
-  const [tables, requests, waiters, activeOrders, recentBills] = await Promise.all([
+  const [tables, requests, waiters, activeOrders, recentBills, attendanceLogs] = await Promise.all([
     Table.find({ restaurantId, isActive: true })
       .populate('assignedWaiterId', 'name email isAvailable')
       .populate('activeOrderId', 'orderNumber status totalAmountINR paymentStatus paymentMethod')
@@ -65,7 +79,7 @@ export const getReceptionistDashboardData = asyncHandler(async (req, res) => {
       .sort({ createdAt: -1 })
       .limit(60),
     User.find({ restaurantId, role: 'waiter', isActive: true }).select(
-      'name email phone isAvailable shift lastActiveAt'
+      'name email phone isAvailable shift lastActiveAt attendanceOtpCode attendanceOtpStatus attendanceOtpGeneratedAt attendanceOtpSentAt attendanceVerifiedAt attendanceExpiresAt'
     ),
     Order.find({
       restaurantId,
@@ -78,6 +92,9 @@ export const getReceptionistDashboardData = asyncHandler(async (req, res) => {
       .select('orderNumber tableNumber totalAmountINR status paymentStatus paymentMethod createdAt items')
       .sort({ createdAt: -1 })
       .limit(20),
+    WaiterAttendance.find({ restaurantId })
+      .sort({ markedAt: -1 })
+      .limit(30),
   ]);
 
   const resetByTableId = new Map(
@@ -95,6 +112,7 @@ export const getReceptionistDashboardData = asyncHandler(async (req, res) => {
     waiters,
     activeOrders: activeOrders.filter(afterTableReset),
     recentBills,
+    attendanceLogs,
   });
 });
 
@@ -324,5 +342,183 @@ export const generateOrSendTableTpin = asyncHandler(async (req, res) => {
     success: true,
     table: populatedTable,
     tpinCode: table.tpinCode,
+  });
+});
+
+export const getWaiterAttendanceStatus = asyncHandler(async (req, res) => {
+  const waiter = await User.findOne({ _id: req.user._id, restaurantId: req.tenantId });
+  if (!waiter) throw new ApiError(404, 'Waiter account not found');
+
+  if (waiter.role === 'waiter') {
+    const result = await ensureWaiterLoginAttendanceOtp(waiter);
+    return res.json({ success: true, attendance: result.attendance });
+  }
+
+  res.json({ success: true, attendance: null });
+});
+
+export const sendWaiterAttendanceOtp = asyncHandler(async (req, res) => {
+  const { waiterId } = req.params;
+  const { regenerate = false } = req.body || {};
+
+  const waiter = await User.findOne({
+    _id: waiterId,
+    restaurantId: req.tenantId,
+    role: 'waiter',
+    isActive: true,
+  });
+  if (!waiter) throw new ApiError(404, 'Waiter not found');
+
+  const now = new Date();
+  if (
+    regenerate ||
+    !waiter.attendanceOtpCode ||
+    !['generated', 'sent'].includes(waiter.attendanceOtpStatus)
+  ) {
+    waiter.attendanceOtpCode = String(crypto.randomInt(1000, 10000));
+    waiter.attendanceOtpGeneratedAt = waiter.attendanceOtpGeneratedAt || now;
+    waiter.attendanceVerifiedAt = null;
+    waiter.attendanceExpiresAt = null;
+  }
+
+  waiter.attendanceOtpStatus = 'sent';
+  waiter.attendanceOtpSentAt = now;
+  await waiter.save({ validateBeforeSave: false });
+
+  const waiterSnapshot = serializeWaiterForReception(waiter);
+  const clientAttendance = buildWaiterAttendanceClientView(waiter, now);
+
+  const waiterPayload = {
+    waiterId: waiter._id,
+    waiterName: waiter.name,
+    otpCode: waiter.attendanceOtpCode,
+    attendance: clientAttendance,
+  };
+
+  emitToRoom(
+    `restaurant:${req.tenantId}:waiter:${waiter._id}`,
+    'attendance:otp-sent',
+    waiterPayload
+  );
+
+  await dispatchNotification({
+    restaurantId: req.tenantId,
+    branchId: waiter.branchId,
+    recipientRole: 'waiter',
+    recipientUserId: waiter._id,
+    type: 'attendance_otp_sent',
+    title: `Attendance OTP Sent: ${waiter.attendanceOtpCode}`,
+    message: `Reception sent your 6-hour attendance OTP (${waiter.attendanceOtpCode}). Enter it to mark attendance.`,
+    payload: waiterPayload,
+    eventKey: `att_otp_sent:${waiter._id}:${now.getTime()}`,
+    socketEvent: 'attendance:otp-sent',
+  });
+
+  emitToRoom(`restaurant:${req.tenantId}:receptionist`, 'attendance:updated', {
+    waiter: waiterSnapshot,
+  });
+  emitToRoom(`restaurant:${req.tenantId}:owner`, 'attendance:updated', {
+    waiter: waiterSnapshot,
+  });
+
+  res.json({
+    success: true,
+    waiter: waiterSnapshot,
+    otpCode: waiter.attendanceOtpCode,
+  });
+});
+
+export const verifyWaiterAttendanceOtp = asyncHandler(async (req, res) => {
+  const entered = String(req.body?.otpCode || '').trim();
+  const waiter = await User.findOne({ _id: req.user._id, restaurantId: req.tenantId });
+  if (!waiter) throw new ApiError(404, 'Waiter not found');
+
+  if (!entered || entered.length !== 4) {
+    const err = new ApiError(400, 'Please enter all 4 digits of your Attendance OTP.', {
+      code: 'INVALID_ATTENDANCE_OTP',
+    });
+    err.code = 'INVALID_ATTENDANCE_OTP';
+    throw err;
+  }
+
+  if (!waiter.attendanceOtpCode || !['generated', 'sent'].includes(waiter.attendanceOtpStatus)) {
+    const err = new ApiError(400, 'No active Attendance OTP found. Ask Reception to send one.', {
+      code: 'ATTENDANCE_OTP_NOT_FOUND',
+    });
+    err.code = 'ATTENDANCE_OTP_NOT_FOUND';
+    throw err;
+  }
+
+  if (waiter.attendanceOtpStatus !== 'sent') {
+    const err = new ApiError(400, 'Please wait for Reception to send the Attendance OTP to you first.', {
+      code: 'ATTENDANCE_OTP_NOT_SENT',
+    });
+    err.code = 'ATTENDANCE_OTP_NOT_SENT';
+    throw err;
+  }
+
+  if (entered !== String(waiter.attendanceOtpCode)) {
+    const err = new ApiError(
+      400,
+      'Wrong Attendance OTP entered. Please check the 4-digit OTP sent by Reception.',
+      { code: 'INVALID_ATTENDANCE_OTP' }
+    );
+    err.code = 'INVALID_ATTENDANCE_OTP';
+    throw err;
+  }
+
+  const now = new Date();
+  const expiresAt = new Date(now.getTime() + ATTENDANCE_VALIDITY_MS);
+
+  waiter.attendanceOtpStatus = 'verified';
+  waiter.attendanceOtpCode = '';
+  waiter.attendanceVerifiedAt = now;
+  waiter.attendanceExpiresAt = expiresAt;
+  waiter.isAvailable = true;
+  await waiter.save({ validateBeforeSave: false });
+
+  const attendanceLog = await WaiterAttendance.create({
+    restaurantId: req.tenantId,
+    branchId: waiter.branchId || null,
+    waiterId: waiter._id,
+    waiterName: waiter.name,
+    waiterEmail: waiter.email,
+    otpCode: entered,
+    markedAt: now,
+    expiresAt,
+  });
+
+  const waiterSnapshot = serializeWaiterForReception(waiter);
+  const clientAttendance = buildWaiterAttendanceClientView(waiter, now);
+
+  await dispatchNotification({
+    restaurantId: req.tenantId,
+    branchId: waiter.branchId,
+    recipientRole: 'receptionist',
+    type: 'attendance_marked',
+    title: `Attendance Marked • ${waiter.name}`,
+    message: `${waiter.name} verified attendance OTP. Valid for 6 hours until ${expiresAt.toLocaleTimeString([], {
+      hour: '2-digit',
+      minute: '2-digit',
+    })}.`,
+    payload: { waiter: waiterSnapshot, attendanceLog },
+    eventKey: `att_marked:${waiter._id}:${now.getTime()}`,
+    socketEvent: 'attendance:marked',
+  });
+
+  emitToRoom(`restaurant:${req.tenantId}:receptionist`, 'attendance:updated', {
+    waiter: waiterSnapshot,
+    attendanceLog,
+  });
+  emitToRoom(`restaurant:${req.tenantId}:owner`, 'attendance:updated', {
+    waiter: waiterSnapshot,
+    attendanceLog,
+  });
+
+  res.json({
+    success: true,
+    attendance: clientAttendance,
+    attendanceLog,
+    expiresAt,
   });
 });

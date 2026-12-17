@@ -8,6 +8,10 @@ import { ApiError, asyncHandler } from '../middleware/errorHandler.js';
 import { signToken } from '../middleware/auth.js';
 import { createOrRegenerateTableQR } from '../services/qrService.js';
 import { evaluateSubscriptionAccess } from '../utils/subscriptionGuard.js';
+import {
+  buildWaiterAttendanceClientView,
+  ensureWaiterLoginAttendanceOtp,
+} from '../services/attendanceService.js';
 
 const slugify = (str) =>
   str
@@ -141,6 +145,12 @@ export const login = asyncHandler(async (req, res) => {
   user.lastActiveAt = new Date();
   await user.save({ validateBeforeSave: false });
 
+  let attendance = null;
+  if (user.role === 'waiter' && user.restaurantId) {
+    const attResult = await ensureWaiterLoginAttendanceOtp(user);
+    attendance = attResult.attendance;
+  }
+
   const token = signToken(user);
   res.json({
     success: true,
@@ -155,7 +165,9 @@ export const login = asyncHandler(async (req, res) => {
       branchId: user.branchId,
       isAvailable: user.isAvailable,
       avatar: user.avatar,
+      attendance,
     },
+    attendance,
     restaurant,
   });
 });
@@ -192,9 +204,18 @@ export const getMe = asyncHandler(async (req, res) => {
         };
   }
 
+  const safeUser = req.user.toObject ? req.user.toObject() : { ...req.user };
+  const attendance =
+    safeUser.role === 'waiter' ? buildWaiterAttendanceClientView(req.user) : null;
+  if (safeUser.attendanceOtpStatus !== 'sent') {
+    safeUser.attendanceOtpCode = '';
+  }
+  safeUser.attendance = attendance;
+
   res.json({
     success: true,
-    user: req.user,
+    user: safeUser,
+    attendance,
     restaurant,
     subscription,
     entitlements,

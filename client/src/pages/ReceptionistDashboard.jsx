@@ -5,12 +5,14 @@ import {
   FiBell,
   FiCheckCircle,
   FiClipboard,
+  FiClock,
   FiCreditCard,
   FiGrid,
   FiKey,
   FiLock,
   FiRefreshCw,
   FiSend,
+  FiShield,
   FiUserCheck,
   FiUsers,
 } from 'react-icons/fi';
@@ -39,6 +41,9 @@ export default function ReceptionistDashboard() {
   const [activeSection, setActiveSection] = useState('escalated');
   const [selectedWaiterByReq, setSelectedWaiterByReq] = useState({});
   const [sendingTpinTableId, setSendingTpinTableId] = useState(null);
+  const [attendanceLogs, setAttendanceLogs] = useState([]);
+  const [sendingOtpWaiterId, setSendingOtpWaiterId] = useState(null);
+  const [nowTick, setNowTick] = useState(Date.now());
   const [notifTick, setNotifTick] = useState(0);
 
   const loadData = async () => {
@@ -53,6 +58,7 @@ export default function ReceptionistDashboard() {
       setWaiters(data.waiters || []);
       setActiveOrders(data.activeOrders || []);
       setRecentBills(data.recentBills || []);
+      setAttendanceLogs(data.attendanceLogs || []);
     } catch (err) {
       addToast({
         title: 'Failed to load receptionist console',
@@ -66,13 +72,15 @@ export default function ReceptionistDashboard() {
 
   useEffect(() => {
     loadData();
+    const clock = setInterval(() => setNowTick(Date.now()), 30000);
     const poll =
       !isRealtimeSocketEnabled() &&
       !deskLocked &&
       setInterval(() => {
         if (document.visibilityState === 'visible') loadData();
-      }, 5000);
+      }, 4000);
     return () => {
+      clearInterval(clock);
       if (poll) clearInterval(poll);
     };
   }, [deskLocked]);
@@ -226,6 +234,51 @@ export default function ReceptionistDashboard() {
       }
     };
 
+    const upsertWaiterAttendance = (waiterObj, logObj) => {
+      if (waiterObj?._id) {
+        setWaiters((prev) => {
+          const exists = prev.some((w) => String(w._id) === String(waiterObj._id));
+          return exists
+            ? prev.map((w) => (String(w._id) === String(waiterObj._id) ? { ...w, ...waiterObj } : w))
+            : [...prev, waiterObj];
+        });
+      }
+      if (logObj?._id) {
+        setAttendanceLogs((prev) => {
+          if (prev.some((l) => String(l._id) === String(logObj._id))) return prev;
+          return [logObj, ...prev];
+        });
+      }
+    };
+
+    const onAttendanceOtpRequested = (payload) => {
+      if (isDuplicateSocketEvent(payload?.eventId)) return;
+      upsertWaiterAttendance(payload?.waiter, null);
+      setNotifTick((t) => t + 1);
+      playNotificationChime('default');
+      addToast({
+        title: `Waiter Login OTP • ${payload?.waiterName || 'Waiter'}`,
+        message: `Generated 4-digit OTP ${payload?.otpCode}. Click Send OTP to mark 6h attendance.`,
+        type: 'warning',
+        duration: 8000,
+      });
+    };
+
+    const onAttendanceMarked = (payload) => {
+      upsertWaiterAttendance(payload?.waiter, payload?.attendanceLog);
+      setNotifTick((t) => t + 1);
+      playNotificationChime('default');
+      addToast({
+        title: `Attendance Marked • ${payload?.waiter?.name || 'Waiter'}`,
+        message: '6-hour attendance session verified.',
+        type: 'success',
+      });
+    };
+
+    const onAttendanceUpdated = (payload) => {
+      upsertWaiterAttendance(payload?.waiter, payload?.attendanceLog);
+    };
+
     socket.on('request:escalated', onEscalated);
     socket.on('request:new', onReqUpdate);
     socket.on('request:updated', onReqUpdate);
@@ -236,6 +289,9 @@ export default function ReceptionistDashboard() {
     socket.on('order:new', onOrderUpdate);
     socket.on('order:status', onOrderUpdate);
     socket.on('payment:success', onPaymentSuccess);
+    socket.on('attendance:otp-requested', onAttendanceOtpRequested);
+    socket.on('attendance:marked', onAttendanceMarked);
+    socket.on('attendance:updated', onAttendanceUpdated);
 
     return () => {
       socket.off('connect', join);
@@ -249,6 +305,9 @@ export default function ReceptionistDashboard() {
       socket.off('order:new', onOrderUpdate);
       socket.off('order:status', onOrderUpdate);
       socket.off('payment:success', onPaymentSuccess);
+      socket.off('attendance:otp-requested', onAttendanceOtpRequested);
+      socket.off('attendance:marked', onAttendanceMarked);
+      socket.off('attendance:updated', onAttendanceUpdated);
     };
   }, [user?.restaurantId]);
 
@@ -306,8 +365,45 @@ export default function ReceptionistDashboard() {
     }
   };
 
+  const handleSendWaiterAttendanceOtp = async (waiterId, regenerate = false) => {
+    try {
+      setSendingOtpWaiterId(waiterId);
+      const { data } = await api.post(`/service-requests/waiters/${waiterId}/attendance/send`, {
+        regenerate,
+      });
+      setWaiters((prev) =>
+        prev.map((w) => (String(w._id) === String(waiterId) ? { ...w, ...data.waiter } : w))
+      );
+      addToast({
+        title: `Attendance OTP ${data.otpCode} Sent to ${data.waiter.name}!`,
+        message: 'Waiter can enter this OTP to verify their 6-hour attendance.',
+        type: 'success',
+      });
+    } catch (err) {
+      addToast({
+        title: 'Could not send Attendance OTP',
+        message: err.response?.data?.message || 'Try again.',
+        type: 'error',
+      });
+    } finally {
+      setSendingOtpWaiterId(null);
+    }
+  };
+
+  const formatRemaining6h = (expiresAt) => {
+    if (!expiresAt) return '';
+    const diffMs = new Date(expiresAt).getTime() - nowTick;
+    if (diffMs <= 0) return 'Expired';
+    const hrs = Math.floor(diffMs / 3600000);
+    const mins = Math.floor((diffMs % 3600000) / 60000);
+    return `${hrs}h ${mins}m left`;
+  };
+
   const escalatedRequests = requests.filter((r) => r.status === 'escalated');
   const pendingTpinTables = tables.filter((t) => t.tpinStatus === 'requested' && t.tpinCode);
+  const pendingOtpWaiters = waiters.filter(
+    (w) => w.attendanceOtpStatus === 'generated' && w.attendanceOtpCode
+  );
   const pendingRequests = requests.filter((r) =>
     ['pending', 'accepted', 'in_progress'].includes(r.status)
   );
@@ -318,6 +414,7 @@ export default function ReceptionistDashboard() {
   const receptionistNavItems = [
     { id: 'escalated', label: 'Escalated Requests', icon: FiAlertTriangle, badge: escalatedRequests.length },
     { id: 'tpin', label: 'Table TPIN Codes', icon: FiKey, badge: pendingTpinTables.length },
+    { id: 'attendance', label: 'Waiter Attendance', icon: FiShield, badge: pendingOtpWaiters.length },
     { id: 'tables', label: 'Live Floor Tables', icon: FiGrid, badge: occupiedTablesCount },
     { id: 'queue', label: 'Active Service Queue', icon: FiBell, badge: pendingRequests.length },
     { id: 'orders', label: 'Live Orders', icon: FiClipboard, badge: activeOrders.length },
@@ -435,6 +532,76 @@ export default function ReceptionistDashboard() {
                           New & Send
                         </button>
                       </div>
+                    </motion.div>
+                  ))}
+                </div>
+              </motion.div>
+            )}
+          </AnimatePresence>
+
+          {/* Live Waiter Login Attendance OTP Strip */}
+          <AnimatePresence>
+            {pendingOtpWaiters.length > 0 && (
+              <motion.div
+                initial={{ opacity: 0, y: -12 }}
+                animate={{ opacity: 1, y: 0 }}
+                exit={{ opacity: 0, y: -12 }}
+                className="bg-[#35251E] text-[#e8dcc6] rounded-2xl p-4 sm:p-5 shadow-wine border border-[#D5A64A]/60 space-y-3"
+              >
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div className="flex items-center gap-2.5">
+                    <motion.div
+                      animate={{ scale: [1, 1.1, 1] }}
+                      transition={{ duration: 1.6, repeat: Infinity }}
+                      className="w-9 h-9 rounded-xl bg-[#D5A64A] text-[#35251E] flex items-center justify-center shrink-0"
+                    >
+                      <FiShield className="w-4 h-4" />
+                    </motion.div>
+                    <div>
+                      <h2 className="font-serif text-base sm:text-lg font-bold text-[#FFF4DF]">
+                        Waiter Login Attendance OTPs ({pendingOtpWaiters.length})
+                      </h2>
+                      <p className="text-[11px] text-[#e8dcc6]/85">
+                        Waiter logged in. Send this 4-digit OTP to mark their 6-hour attendance.
+                      </p>
+                    </div>
+                  </div>
+                </div>
+
+                <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-3">
+                  {pendingOtpWaiters.map((w) => (
+                    <motion.div
+                      key={w._id}
+                      layout
+                      initial={{ scale: 0.95, opacity: 0 }}
+                      animate={{ scale: 1, opacity: 1 }}
+                      className="rounded-xl bg-[#fbf8f2] text-[#35251E] p-3.5 flex items-center justify-between gap-3 border border-[#D5A64A]"
+                    >
+                      <div className="min-w-0">
+                        <p className="text-xs font-bold text-[#722f37] truncate">{w.name}</p>
+                        <p className="text-[10px] text-[#5c4b43] truncate">{w.shift} Shift</p>
+                        <div className="flex items-center gap-1 mt-1.5">
+                          {String(w.attendanceOtpCode)
+                            .split('')
+                            .map((digit, idx) => (
+                              <span
+                                key={idx}
+                                className="w-7 h-8 rounded-lg bg-[#722f37] text-[#FFF4DF] font-mono font-bold text-base flex items-center justify-center shadow-sm"
+                              >
+                                {digit}
+                              </span>
+                            ))}
+                        </div>
+                      </div>
+                      <button
+                        type="button"
+                        disabled={sendingOtpWaiterId === w._id}
+                        onClick={() => handleSendWaiterAttendanceOtp(w._id, false)}
+                        className="px-3 py-2.5 rounded-xl bg-[#D5A64A] hover:bg-[#c59638] text-[#35251E] text-xs font-bold inline-flex items-center gap-1.5 shadow-sm transition shrink-0 disabled:opacity-60"
+                      >
+                        <FiSend className="w-3.5 h-3.5" />
+                        <span>{sendingOtpWaiterId === w._id ? 'Sending...' : 'Send OTP'}</span>
+                      </button>
                     </motion.div>
                   ))}
                 </div>
@@ -726,6 +893,223 @@ export default function ReceptionistDashboard() {
               ))}
             </div>
           </div>
+          )}
+
+          {/* Waiter Attendance Management Panel */}
+          {showSection('attendance') && (
+            <div className="space-y-6">
+              <div className="bg-[#fbf8f2] border border-[#b7a89a]/50 rounded-2xl p-5 space-y-4">
+                <div className="flex flex-wrap items-center justify-between gap-3">
+                  <div>
+                    <h2 className="font-serif text-xl font-bold text-[#722f37] flex items-center gap-2">
+                      <FiShield className="w-5 h-5" />
+                      Waiter Attendance & 6-Hour Shift OTPs
+                    </h2>
+                    <p className="text-xs text-[#5c4b43]">
+                      When a waiter signs in, an OTP is generated here. Send it to mark their attendance (valid 6 hours from entry).
+                    </p>
+                  </div>
+                  <div className="text-xs font-semibold px-3 py-1.5 rounded-xl bg-[#e8dcc6]/70 text-[#722f37]">
+                    Present:{' '}
+                    <strong>
+                      {
+                        waiters.filter(
+                          (w) =>
+                            w.attendanceOtpStatus === 'verified' &&
+                            w.attendanceExpiresAt &&
+                            new Date(w.attendanceExpiresAt).getTime() > nowTick
+                        ).length
+                      }
+                    </strong>{' '}
+                    / {waiters.length} Waiters
+                  </div>
+                </div>
+
+                <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-4">
+                  {waiters.map((w) => {
+                    const isVerifiedActive =
+                      w.attendanceOtpStatus === 'verified' &&
+                      w.attendanceExpiresAt &&
+                      new Date(w.attendanceExpiresAt).getTime() > nowTick;
+                    const isPendingSend =
+                      w.attendanceOtpStatus === 'generated' && Boolean(w.attendanceOtpCode);
+                    const isSentWaiting =
+                      w.attendanceOtpStatus === 'sent' && Boolean(w.attendanceOtpCode);
+
+                    return (
+                      <motion.div
+                        key={w._id}
+                        layout
+                        className={`rounded-2xl p-4 border flex flex-col justify-between gap-3 ${
+                          isPendingSend
+                            ? 'bg-amber-50 border-2 border-[#D5A64A] shadow-md'
+                            : isSentWaiting
+                            ? 'bg-sky-50/70 border-sky-300'
+                            : isVerifiedActive
+                            ? 'bg-emerald-50/70 border-emerald-400'
+                            : 'bg-white border-[#b7a89a]/50'
+                        }`}
+                      >
+                        <div>
+                          <div className="flex items-start justify-between gap-2">
+                            <div className="min-w-0">
+                              <p className="font-serif text-lg font-bold text-[#722f37] truncate">
+                                {w.name}
+                              </p>
+                              <p className="text-[11px] text-[#5c4b43] truncate">
+                                {w.email} • {w.shift} Shift
+                              </p>
+                            </div>
+                            <span
+                              className={`px-2.5 py-0.5 rounded-full text-[10px] font-bold uppercase shrink-0 ${
+                                isPendingSend
+                                  ? 'bg-[#D5A64A] text-[#35251E] animate-pulse'
+                                  : isSentWaiting
+                                  ? 'bg-sky-600 text-white'
+                                  : isVerifiedActive
+                                  ? 'bg-emerald-600 text-white'
+                                  : 'bg-[#e8dcc6] text-[#5c4b43]'
+                              }`}
+                            >
+                              {isPendingSend
+                                ? 'OTP Ready'
+                                : isSentWaiting
+                                ? 'OTP Sent'
+                                : isVerifiedActive
+                                ? 'Present (6h)'
+                                : 'Unmarked'}
+                            </span>
+                          </div>
+
+                          {(isPendingSend || isSentWaiting) && w.attendanceOtpCode ? (
+                            <motion.div
+                              initial={{ scale: 0.94, opacity: 0 }}
+                              animate={{ scale: 1, opacity: 1 }}
+                              className="mt-3 p-3 rounded-xl bg-white border border-[#b7a89a]/40 text-center"
+                            >
+                              <p className="text-[10px] font-bold uppercase tracking-wider text-[#8d7d6f]">
+                                Attendance OTP Code
+                              </p>
+                              <div className="flex items-center justify-center gap-1.5 mt-1.5">
+                                {String(w.attendanceOtpCode)
+                                  .split('')
+                                  .map((digit, idx) => (
+                                    <motion.span
+                                      key={`${digit}-${idx}`}
+                                      initial={{ y: -6, opacity: 0 }}
+                                      animate={{ y: 0, opacity: 1 }}
+                                      transition={{ delay: idx * 0.05 }}
+                                      className="w-8 h-9 rounded-lg bg-[#722f37] text-[#FFF4DF] font-mono font-bold text-lg flex items-center justify-center shadow-sm"
+                                    >
+                                      {digit}
+                                    </motion.span>
+                                  ))}
+                              </div>
+                            </motion.div>
+                          ) : isVerifiedActive ? (
+                            <div className="mt-3 p-3 rounded-xl bg-white border border-emerald-200 text-xs space-y-1">
+                              <div className="flex items-center justify-between text-emerald-800 font-semibold">
+                                <span className="inline-flex items-center gap-1">
+                                  <FiCheckCircle className="w-3.5 h-3.5" /> Verified
+                                </span>
+                                <span className="inline-flex items-center gap-1 font-mono">
+                                  <FiClock className="w-3.5 h-3.5" />
+                                  {formatRemaining6h(w.attendanceExpiresAt)}
+                                </span>
+                              </div>
+                              <p className="text-[11px] text-[#5c4b43]">
+                                Valid until{' '}
+                                {new Date(w.attendanceExpiresAt).toLocaleTimeString([], {
+                                  hour: '2-digit',
+                                  minute: '2-digit',
+                                })}
+                              </p>
+                            </div>
+                          ) : (
+                            <p className="mt-3 text-[11px] text-[#8d7d6f] italic text-center py-2.5 bg-[#fbf8f2] rounded-xl border border-dashed border-[#b7a89a]/50">
+                              Awaiting waiter sign-in or manual OTP issue
+                            </p>
+                          )}
+                        </div>
+
+                        <button
+                          type="button"
+                          disabled={sendingOtpWaiterId === w._id}
+                          onClick={() => handleSendWaiterAttendanceOtp(w._id, !isPendingSend && !isSentWaiting)}
+                          className="w-full py-2.5 px-3 rounded-xl bg-[#722f37] hover:bg-[#592128] text-[#e8dcc6] text-xs font-semibold inline-flex items-center justify-center gap-1.5 shadow-sm transition disabled:opacity-60"
+                        >
+                          <FiSend className="w-3.5 h-3.5" />
+                          <span>
+                            {sendingOtpWaiterId === w._id
+                              ? 'Sending...'
+                              : isPendingSend
+                              ? 'Send OTP to Waiter'
+                              : isSentWaiting
+                              ? 'Resend Same OTP'
+                              : 'Generate & Send OTP'}
+                          </span>
+                        </button>
+                      </motion.div>
+                    );
+                  })}
+                </div>
+              </div>
+
+              {/* Recent 6-Hour Attendance Log */}
+              <div className="bg-[#fbf8f2] border border-[#b7a89a]/50 rounded-2xl p-5 space-y-3">
+                <h3 className="font-serif text-lg font-bold text-[#722f37]">
+                  Recent Waiter Attendance Log (6-Hour Validity)
+                </h3>
+                <div className="overflow-x-auto rounded-xl border border-[#b7a89a]/40 bg-white">
+                  <table className="w-full text-left text-xs">
+                    <thead className="bg-[#e8dcc6]/70 text-[#722f37] uppercase">
+                      <tr>
+                        <th className="px-4 py-3">Waiter</th>
+                        <th className="px-4 py-3">OTP Entered</th>
+                        <th className="px-4 py-3">Marked At</th>
+                        <th className="px-4 py-3">Valid Until (6 Hrs)</th>
+                        <th className="px-4 py-3">Session Status</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-[#b7a89a]/30">
+                      {attendanceLogs.map((log) => {
+                        const active = new Date(log.expiresAt).getTime() > nowTick;
+                        return (
+                          <tr key={log._id}>
+                            <td className="px-4 py-3 font-bold text-[#35251E]">{log.waiterName}</td>
+                            <td className="px-4 py-3 font-mono font-bold text-[#722f37]">{log.otpCode}</td>
+                            <td className="px-4 py-3 text-[#5c4b43]">
+                              {new Date(log.markedAt).toLocaleString()}
+                            </td>
+                            <td className="px-4 py-3 text-[#5c4b43]">
+                              {new Date(log.expiresAt).toLocaleString()}
+                            </td>
+                            <td className="px-4 py-3">
+                              <span
+                                className={`px-2.5 py-0.5 rounded-full text-[10px] font-bold uppercase ${
+                                  active
+                                    ? 'bg-emerald-100 text-emerald-800'
+                                    : 'bg-stone-200 text-stone-700'
+                                }`}
+                              >
+                                {active ? formatRemaining6h(log.expiresAt) : 'Expired'}
+                              </span>
+                            </td>
+                          </tr>
+                        );
+                      })}
+                      {attendanceLogs.length === 0 && (
+                        <tr>
+                          <td colSpan={5} className="px-4 py-6 text-center text-[#5c4b43]">
+                            No attendance records verified yet.
+                          </td>
+                        </tr>
+                      )}
+                    </tbody>
+                  </table>
+                </div>
+              </div>
+            </div>
           )}
 
           {(showSection('waiters') || showSection('queue') || showSection('orders')) && (
