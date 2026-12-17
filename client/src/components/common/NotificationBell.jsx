@@ -4,7 +4,7 @@ import { AnimatePresence, motion } from 'framer-motion';
 import api from '../../services/api';
 import { isRealtimeSocketEnabled } from '../../services/socket';
 import { formatTimeAgo } from '../../utils/format';
-import { initAudioUnlockListeners, unlockAudio } from '../../utils/sound';
+import { initAudioUnlockListeners, stopContinuousAlarm, unlockAudio } from '../../utils/sound';
 
 export default function NotificationBell({ refreshTrigger = 0 }) {
   const [open, setOpen] = useState(false);
@@ -42,6 +42,7 @@ export default function NotificationBell({ refreshTrigger = 0 }) {
     setSoundEnabled(next);
     localStorage.setItem('tableflow_sound', String(next));
     if (next) unlockAudio();
+    else stopContinuousAlarm();
   };
 
   const markRead = async (id) => {

@@ -27,6 +27,8 @@ import {
   playNotificationChime,
   requestBrowserNotificationPermission,
   showBrowserNotification,
+  startContinuousAlarm,
+  stopContinuousAlarm,
   triggerMobileVibration,
   unlockAudio,
 } from '../utils/sound';
@@ -46,6 +48,7 @@ export default function WaiterDashboard() {
   const [activeSection, setActiveSection] = useState('requests');
   const [audioReady, setAudioReady] = useState(() => isAudioUnlocked());
   const [notifPermission, setNotifPermission] = useState(() => getBrowserNotificationStatus());
+  const [alarmBlocked, setAlarmBlocked] = useState(false);
   const [liveCallAlert, setLiveCallAlert] = useState(null);
 
   const initialLoadDoneRef = useRef(false);
@@ -341,19 +344,16 @@ export default function WaiterDashboard() {
   const readyOrders = activeOrders.filter((o) => o.status === 'ready');
   const needsWaiterAcceptanceCount = unacceptedCallsCount + readyOrders.length;
 
-  // Continuously beep & vibrate every 2.2s until the waiter accepts every pending call / ready pickup
+  // Continuously loop beep alarm & phone vibration until every pending call / ready pickup is accepted
   useEffect(() => {
-    if (needsWaiterAcceptanceCount === 0) return;
+    if (needsWaiterAcceptanceCount === 0) {
+      stopContinuousAlarm();
+      setAlarmBlocked(false);
+      return;
+    }
 
-    playNotificationChime('urgent');
-    triggerMobileVibration([220, 90, 220]);
-
-    const repeatBeep = setInterval(() => {
-      playNotificationChime('urgent');
-      triggerMobileVibration([220, 90, 220]);
-    }, 2200);
-
-    return () => clearInterval(repeatBeep);
+    startContinuousAlarm((blocked) => setAlarmBlocked(Boolean(blocked)));
+    return () => stopContinuousAlarm();
   }, [needsWaiterAcceptanceCount]);
 
   const waiterNavItems = [
@@ -399,17 +399,32 @@ export default function WaiterDashboard() {
               )}
             </p>
             <p className="text-[11px] text-[#5c4b43] truncate">
-              Beeps continuously every 2s until the waiter accepts the request or ready order pickup.
+              {alarmBlocked && needsWaiterAcceptanceCount > 0
+                ? 'Browser paused sound autoplay — tap Enable Phone Alerts to ring continuously!'
+                : 'Loops continuous beep sound until waiter accepts every call or ready order.'}
             </p>
           </div>
         </div>
         <button
           type="button"
-          onClick={handleEnablePhoneAlerts}
-          className="px-3.5 py-2 rounded-xl bg-[#722f37] hover:bg-[#592128] text-[#e8dcc6] text-xs font-semibold inline-flex items-center gap-1.5 shrink-0"
+          onClick={async () => {
+            await handleEnablePhoneAlerts();
+            if (needsWaiterAcceptanceCount > 0) {
+              startContinuousAlarm((blocked) => setAlarmBlocked(Boolean(blocked)));
+            }
+          }}
+          className={`px-3.5 py-2 rounded-xl text-xs font-semibold inline-flex items-center gap-1.5 shrink-0 ${
+            alarmBlocked && needsWaiterAcceptanceCount > 0
+              ? 'bg-red-600 hover:bg-red-700 text-white animate-pulse'
+              : 'bg-[#722f37] hover:bg-[#592128] text-[#e8dcc6]'
+          }`}
         >
           <FiBell className="w-3.5 h-3.5" />
-          {notifPermission === 'granted' && audioReady ? 'Test Beep' : 'Enable Phone Alerts'}
+          {alarmBlocked && needsWaiterAcceptanceCount > 0
+            ? 'Tap to Ring Alarm!'
+            : notifPermission === 'granted' && audioReady
+            ? 'Test Beep'
+            : 'Enable Phone Alerts'}
         </button>
       </div>
 
