@@ -4,6 +4,7 @@ import {
   assignWaiterToRequest,
   generateOrSendTableTpin,
   getReceptionistDashboardData,
+  getWaiterAttendanceReport,
   getWaiterAttendanceStatus,
   getWaiterDashboardData,
   sendWaiterAttendanceOtp,
@@ -78,6 +79,11 @@ router.post(
   '/waiters/:waiterId/attendance/send',
   authorize('receptionist', 'restaurant_owner', 'manager'),
   sendWaiterAttendanceOtp
+);
+router.get(
+  '/attendance/report',
+  authorize('receptionist', 'restaurant_owner', 'manager'),
+  getWaiterAttendanceReport
 );
 
 export default router;

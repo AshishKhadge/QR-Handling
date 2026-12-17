@@ -26,6 +26,7 @@ import {
   FiRefreshCw,
   FiSearch,
   FiSettings,
+  FiShield,
   FiStar,
   FiTrash2,
   FiUpload,
@@ -40,6 +41,7 @@ import VegBadge from '../components/common/VegBadge';
 import Modal from '../components/common/Modal';
 import { SubscriptionRenewModal } from '../components/common/SubscriptionLockOverlay';
 import { DashboardSkeleton } from '../components/common/Skeleton';
+import WaiterAttendanceReport from '../components/common/WaiterAttendanceReport';
 import { formatINR, formatTimeAgo } from '../utils/format';
 
 const NAV_TABS = [
@@ -47,6 +49,7 @@ const NAV_TABS = [
   { id: 'tables', label: 'Tables & QR Codes', icon: FiGrid },
   { id: 'menu', label: 'Menu & Add-Ons', icon: FiBookOpen },
   { id: 'staff', label: 'Staff & Roles', icon: FiUsers },
+  { id: 'attendance', label: 'Waiter Attendance Report', icon: FiShield },
   { id: 'financials', label: 'Bills & Financials', icon: FiCreditCard },
   { id: 'branches', label: 'Branches', icon: FiMapPin },
   { id: 'settings', label: 'Restaurant Profile', icon: FiSettings },
@@ -1269,6 +1272,11 @@ export default function OwnerDashboard() {
                 </div>
               </div>
             </div>
+          )}
+
+          {/* TAB 4B: WAITER ATTENDANCE REPORT */}
+          {activeTab === 'attendance' && (
+            <WaiterAttendanceReport refreshTrigger={staff.length} />
           )}
 
           {/* TAB 5: FINANCIALS */}

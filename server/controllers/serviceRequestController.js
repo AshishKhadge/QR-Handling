@@ -12,6 +12,7 @@ import {
   ATTENDANCE_VALIDITY_MS,
   buildWaiterAttendanceClientView,
   ensureWaiterLoginAttendanceOtp,
+  isWaiterAttendanceValid,
   serializeWaiterForReception,
 } from '../services/attendanceService.js';
 import { emitToRoom } from '../sockets/index.js';
@@ -520,5 +521,90 @@ export const verifyWaiterAttendanceOtp = asyncHandler(async (req, res) => {
     attendance: clientAttendance,
     attendanceLog,
     expiresAt,
+  });
+});
+
+export const getWaiterAttendanceReport = asyncHandler(async (req, res) => {
+  const restaurantId = req.tenantId;
+  const { waiterId, dateFrom, dateTo } = req.query;
+
+  const logQuery = { restaurantId };
+  if (waiterId && waiterId !== 'all') {
+    logQuery.waiterId = waiterId;
+  }
+  if (dateFrom || dateTo) {
+    logQuery.markedAt = {};
+    if (dateFrom) {
+      logQuery.markedAt.$gte = new Date(`${dateFrom}T00:00:00.000Z`);
+    }
+    if (dateTo) {
+      logQuery.markedAt.$lte = new Date(`${dateTo}T23:59:59.999Z`);
+    }
+  }
+
+  const [waiters, logs] = await Promise.all([
+    User.find({ restaurantId, role: 'waiter' })
+      .select(
+        'name email phone shift isActive isAvailable attendanceOtpStatus attendanceVerifiedAt attendanceExpiresAt lastActiveAt'
+      )
+      .sort({ name: 1 }),
+    WaiterAttendance.find(logQuery).sort({ markedAt: -1 }).limit(300),
+  ]);
+
+  const now = new Date();
+  const startOfToday = new Date();
+  startOfToday.setHours(0, 0, 0, 0);
+
+  const logsByWaiter = new Map();
+  for (const log of logs) {
+    const key = String(log.waiterId);
+    if (!logsByWaiter.has(key)) logsByWaiter.set(key, []);
+    logsByWaiter.get(key).push(log);
+  }
+
+  const waiterSummaries = waiters
+    .filter((w) => !waiterId || waiterId === 'all' || String(w._id) === String(waiterId))
+    .map((w) => {
+      const wLogs = logsByWaiter.get(String(w._id)) || [];
+      const todayCheckIns = wLogs.filter(
+        (l) => new Date(l.markedAt).getTime() >= startOfToday.getTime()
+      ).length;
+      const currentlyPresent = isWaiterAttendanceValid(w, now);
+
+      return {
+        waiterId: w._id,
+        name: w.name,
+        email: w.email,
+        phone: w.phone,
+        shift: w.shift || 'Full Day',
+        isActive: w.isActive,
+        currentlyPresent,
+        attendanceOtpStatus: w.attendanceOtpStatus || 'none',
+        currentVerifiedAt: w.attendanceVerifiedAt || null,
+        currentExpiresAt: w.attendanceExpiresAt || null,
+        totalCheckIns: wLogs.length,
+        todayCheckIns,
+        totalValidHours: wLogs.length * 6,
+        lastMarkedAt: wLogs[0]?.markedAt || w.attendanceVerifiedAt || null,
+        lastOtpCode: wLogs[0]?.otpCode || '',
+      };
+    });
+
+  const presentNow = waiterSummaries.filter((w) => w.currentlyPresent).length;
+  const todayCheckIns = logs.filter(
+    (l) => new Date(l.markedAt).getTime() >= startOfToday.getTime()
+  ).length;
+
+  res.json({
+    success: true,
+    summary: {
+      totalWaiters: waiterSummaries.length,
+      presentNow,
+      absentOrExpired: Math.max(0, waiterSummaries.length - presentNow),
+      totalCheckIns: logs.length,
+      todayCheckIns,
+    },
+    waiterSummaries,
+    logs,
   });
 });

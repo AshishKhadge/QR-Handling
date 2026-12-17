@@ -23,6 +23,7 @@ import { useAuth } from '../context/AuthContext';
 import { useToast } from '../context/ToastContext';
 import StatusBadge from '../components/common/StatusBadge';
 import { DashboardSkeleton } from '../components/common/Skeleton';
+import WaiterAttendanceReport from '../components/common/WaiterAttendanceReport';
 import { playNotificationChime } from '../utils/sound';
 import { formatINR, formatTimeAgo } from '../utils/format';
 
@@ -415,6 +416,7 @@ export default function ReceptionistDashboard() {
     { id: 'escalated', label: 'Escalated Requests', icon: FiAlertTriangle, badge: escalatedRequests.length },
     { id: 'tpin', label: 'Table TPIN Codes', icon: FiKey, badge: pendingTpinTables.length },
     { id: 'attendance', label: 'Waiter Attendance', icon: FiShield, badge: pendingOtpWaiters.length },
+    { id: 'attendance-report', label: 'Attendance Report', icon: FiClock, badge: 0 },
     { id: 'tables', label: 'Live Floor Tables', icon: FiGrid, badge: occupiedTablesCount },
     { id: 'queue', label: 'Active Service Queue', icon: FiBell, badge: pendingRequests.length },
     { id: 'orders', label: 'Live Orders', icon: FiClipboard, badge: activeOrders.length },
@@ -1110,6 +1112,11 @@ export default function ReceptionistDashboard() {
                 </div>
               </div>
             </div>
+          )}
+
+          {/* Waiter Attendance Report Tab */}
+          {showSection('attendance-report') && (
+            <WaiterAttendanceReport refreshTrigger={attendanceLogs.length + waiters.length} />
           )}
 
           {(showSection('waiters') || showSection('queue') || showSection('orders')) && (
