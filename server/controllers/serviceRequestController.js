@@ -7,6 +7,7 @@ import Order from '../models/Order.js';
 import Payment from '../models/Payment.js';
 import Restaurant from '../models/Restaurant.js';
 import WaiterAttendance from '../models/WaiterAttendance.js';
+import WaiterDailyAttendance from '../models/WaiterDailyAttendance.js';
 import { ApiError, asyncHandler } from '../middleware/errorHandler.js';
 import { clearRequestEscalationTimer, sweepOverdueRequests } from '../services/escalationService.js';
 import { dispatchNotification } from '../services/notificationService.js';
@@ -17,10 +18,13 @@ import {
 } from '../services/tableSessionService.js';
 import {
   ATTENDANCE_VALIDITY_MS,
+  RECENT_ATTENDANCE_LOG_TTL_MS,
   buildWaiterAttendanceClientView,
   ensureWaiterLoginAttendanceOtp,
+  getIstDateParts,
   isWaiterAttendanceValid,
   serializeWaiterForReception,
+  upsertWaiterDailyAttendance,
 } from '../services/attendanceService.js';
 import { emitToRoom } from '../sockets/index.js';
 
@@ -505,16 +509,26 @@ export const verifyWaiterAttendanceOtp = asyncHandler(async (req, res) => {
   waiter.isAvailable = true;
   await waiter.save({ validateBeforeSave: false });
 
-  const attendanceLog = await WaiterAttendance.create({
-    restaurantId: req.tenantId,
-    branchId: waiter.branchId || null,
-    waiterId: waiter._id,
-    waiterName: waiter.name,
-    waiterEmail: waiter.email,
-    otpCode: entered,
-    markedAt: now,
-    expiresAt,
-  });
+  const [attendanceLog] = await Promise.all([
+    WaiterAttendance.create({
+      restaurantId: req.tenantId,
+      branchId: waiter.branchId || null,
+      waiterId: waiter._id,
+      waiterName: waiter.name,
+      waiterEmail: waiter.email,
+      otpCode: entered,
+      markedAt: now,
+      expiresAt,
+    }),
+    upsertWaiterDailyAttendance({
+      restaurantId: req.tenantId,
+      branchId: waiter.branchId || null,
+      waiterId: waiter._id,
+      waiterName: waiter.name,
+      markedAt: now,
+      otpCode: entered,
+    }),
+  ]);
 
   const waiterSnapshot = serializeWaiterForReception(waiter);
   const clientAttendance = buildWaiterAttendanceClientView(waiter, now);
@@ -553,32 +567,100 @@ export const verifyWaiterAttendanceOtp = asyncHandler(async (req, res) => {
 
 export const getWaiterAttendanceReport = asyncHandler(async (req, res) => {
   const restaurantId = req.tenantId;
-  const { waiterId, dateFrom, dateTo } = req.query;
+  const { waiterId, dateFrom, dateTo, month: monthParam } = req.query;
 
-  const logQuery = { restaurantId };
+  const now = new Date();
+  const cutoff24h = new Date(now.getTime() - RECENT_ATTENDANCE_LOG_TTL_MS);
+  const istToday = getIstDateParts(now);
+
+  // Sync any existing session logs into permanent daily sheet records before purging logs older than 24h
+  const allUnpurgedLogs = await WaiterAttendance.find({ restaurantId }).sort({ markedAt: -1 }).limit(500);
+  if (allUnpurgedLogs.length > 0) {
+    await WaiterDailyAttendance.bulkWrite(
+      allUnpurgedLogs.map((l) => {
+        const parts = getIstDateParts(l.markedAt || l.createdAt || now);
+        return {
+          updateOne: {
+            filter: { restaurantId, waiterId: l.waiterId, dateKey: parts.dateKey },
+            update: {
+              $setOnInsert: {
+                branchId: l.branchId || null,
+                waiterName: l.waiterName || 'Waiter',
+                year: parts.year,
+                month: parts.month,
+                day: parts.day,
+                status: 'present',
+                checkInCount: 1,
+                firstMarkedAt: l.markedAt || now,
+                lastMarkedAt: l.markedAt || now,
+                lastOtpCode: l.otpCode || '',
+              },
+            },
+            upsert: true,
+          },
+        };
+      }),
+      { ordered: false }
+    );
+  }
+
+  // Strictly clear recent waiter attendance logs older than 24 hours
+  await WaiterAttendance.deleteMany({
+    restaurantId,
+    markedAt: { $lt: cutoff24h },
+  });
+
+  // Parse requested YYYY-MM month for the Monthly Attendance Sheet (defaults to current IST month)
+  const monthMatch = /^(\d{4})-(\d{2})$/.exec(String(monthParam || ''));
+  const targetYear = monthMatch ? Number(monthMatch[1]) : istToday.year;
+  const targetMonth = monthMatch
+    ? Math.max(1, Math.min(12, Number(monthMatch[2])))
+    : istToday.month;
+  const pad2 = (n) => String(n).padStart(2, '0');
+  const monthKey = `${targetYear}-${pad2(targetMonth)}`;
+  const daysInMonth = new Date(targetYear, targetMonth, 0).getDate();
+  const monthLabel = new Date(Date.UTC(targetYear, targetMonth - 1, 15)).toLocaleString('en-US', {
+    month: 'long',
+    year: 'numeric',
+    timeZone: 'UTC',
+  });
+
+  const logQuery = {
+    restaurantId,
+    markedAt: { $gte: cutoff24h },
+  };
   if (waiterId && waiterId !== 'all') {
     logQuery.waiterId = waiterId;
   }
   if (dateFrom || dateTo) {
-    logQuery.markedAt = {};
     if (dateFrom) {
-      logQuery.markedAt.$gte = new Date(`${dateFrom}T00:00:00.000Z`);
+      const fromD = new Date(`${dateFrom}T00:00:00.000Z`);
+      if (fromD > logQuery.markedAt.$gte) logQuery.markedAt.$gte = fromD;
     }
     if (dateTo) {
       logQuery.markedAt.$lte = new Date(`${dateTo}T23:59:59.999Z`);
     }
   }
 
-  const [waiters, logs] = await Promise.all([
+  const dailyQuery = {
+    restaurantId,
+    year: targetYear,
+    month: targetMonth,
+  };
+  if (waiterId && waiterId !== 'all') {
+    dailyQuery.waiterId = waiterId;
+  }
+
+  const [waiters, logs, dailyRecords] = await Promise.all([
     User.find({ restaurantId, role: 'waiter' })
       .select(
         'name email phone shift isActive isAvailable attendanceOtpStatus attendanceVerifiedAt attendanceExpiresAt lastActiveAt'
       )
       .sort({ name: 1 }),
     WaiterAttendance.find(logQuery).sort({ markedAt: -1 }).limit(300),
+    WaiterDailyAttendance.find(dailyQuery).lean(),
   ]);
 
-  const now = new Date();
   const startOfToday = new Date();
   startOfToday.setHours(0, 0, 0, 0);
 
@@ -589,33 +671,90 @@ export const getWaiterAttendanceReport = asyncHandler(async (req, res) => {
     logsByWaiter.get(key).push(log);
   }
 
-  const waiterSummaries = waiters
-    .filter((w) => !waiterId || waiterId === 'all' || String(w._id) === String(waiterId))
-    .map((w) => {
-      const wLogs = logsByWaiter.get(String(w._id)) || [];
-      const todayCheckIns = wLogs.filter(
-        (l) => new Date(l.markedAt).getTime() >= startOfToday.getTime()
-      ).length;
-      const currentlyPresent = isWaiterAttendanceValid(w, now);
+  const dailyByWaiterDate = new Map();
+  for (const rec of dailyRecords) {
+    dailyByWaiterDate.set(`${String(rec.waiterId)}_${rec.dateKey}`, rec);
+  }
 
-      return {
-        waiterId: w._id,
-        name: w.name,
-        email: w.email,
-        phone: w.phone,
-        shift: w.shift || 'Full Day',
-        isActive: w.isActive,
-        currentlyPresent,
-        attendanceOtpStatus: w.attendanceOtpStatus || 'none',
-        currentVerifiedAt: w.attendanceVerifiedAt || null,
-        currentExpiresAt: w.attendanceExpiresAt || null,
-        totalCheckIns: wLogs.length,
-        todayCheckIns,
-        totalValidHours: wLogs.length * 6,
-        lastMarkedAt: wLogs[0]?.markedAt || w.attendanceVerifiedAt || null,
-        lastOtpCode: wLogs[0]?.otpCode || '',
-      };
-    });
+  const filteredWaiters = waiters.filter(
+    (w) => !waiterId || waiterId === 'all' || String(w._id) === String(waiterId)
+  );
+
+  const monthlySheetWaiters = filteredWaiters.map((w) => {
+    const days = [];
+    let presentDaysCount = 0;
+    let absentDaysCount = 0;
+
+    for (let d = 1; d <= daysInMonth; d += 1) {
+      const dateKey = `${monthKey}-${pad2(d)}`;
+      const rec = dailyByWaiterDate.get(`${String(w._id)}_${dateKey}`) || null;
+      const isCurrentlyPresentToday =
+        dateKey === istToday.dateKey && isWaiterAttendanceValid(w, now);
+
+      let state = 'upcoming';
+      if (rec || isCurrentlyPresentToday) {
+        state = 'present';
+        presentDaysCount += 1;
+      } else if (dateKey <= istToday.dateKey) {
+        state = 'absent';
+        absentDaysCount += 1;
+      }
+
+      days.push({
+        day: d,
+        dateKey,
+        state,
+        checkInCount: rec?.checkInCount || (isCurrentlyPresentToday ? 1 : 0),
+        firstMarkedAt: rec?.firstMarkedAt || (isCurrentlyPresentToday ? w.attendanceVerifiedAt : null),
+        lastMarkedAt: rec?.lastMarkedAt || (isCurrentlyPresentToday ? w.attendanceVerifiedAt : null),
+      });
+    }
+
+    const elapsedDays = presentDaysCount + absentDaysCount;
+    const attendancePercent = elapsedDays > 0 ? Math.round((presentDaysCount / elapsedDays) * 100) : 0;
+
+    return {
+      waiterId: w._id,
+      name: w.name,
+      email: w.email,
+      shift: w.shift || 'Full Day',
+      isActive: w.isActive,
+      currentlyPresent: isWaiterAttendanceValid(w, now),
+      presentDaysCount,
+      absentDaysCount,
+      attendancePercent,
+      days,
+    };
+  });
+
+  const waiterSummaries = filteredWaiters.map((w) => {
+    const wLogs = logsByWaiter.get(String(w._id)) || [];
+    const todayCheckIns = wLogs.filter(
+      (l) => new Date(l.markedAt).getTime() >= startOfToday.getTime()
+    ).length;
+    const currentlyPresent = isWaiterAttendanceValid(w, now);
+    const sheetRow = monthlySheetWaiters.find((m) => String(m.waiterId) === String(w._id));
+
+    return {
+      waiterId: w._id,
+      name: w.name,
+      email: w.email,
+      phone: w.phone,
+      shift: w.shift || 'Full Day',
+      isActive: w.isActive,
+      currentlyPresent,
+      attendanceOtpStatus: w.attendanceOtpStatus || 'none',
+      currentVerifiedAt: w.attendanceVerifiedAt || null,
+      currentExpiresAt: w.attendanceExpiresAt || null,
+      totalCheckIns: wLogs.length,
+      todayCheckIns,
+      totalValidHours: wLogs.length * 6,
+      presentDaysInMonth: sheetRow?.presentDaysCount || 0,
+      absentDaysInMonth: sheetRow?.absentDaysCount || 0,
+      lastMarkedAt: wLogs[0]?.markedAt || w.attendanceVerifiedAt || null,
+      lastOtpCode: wLogs[0]?.otpCode || '',
+    };
+  });
 
   const presentNow = waiterSummaries.filter((w) => w.currentlyPresent).length;
   const todayCheckIns = logs.filter(
@@ -630,6 +769,15 @@ export const getWaiterAttendanceReport = asyncHandler(async (req, res) => {
       absentOrExpired: Math.max(0, waiterSummaries.length - presentNow),
       totalCheckIns: logs.length,
       todayCheckIns,
+    },
+    monthlySheet: {
+      month: monthKey,
+      monthLabel,
+      year: targetYear,
+      monthNumber: targetMonth,
+      daysInMonth,
+      todayDateKey: istToday.dateKey,
+      waiters: monthlySheetWaiters,
     },
     waiterSummaries,
     logs,

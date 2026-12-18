@@ -1,9 +1,63 @@
 import crypto from 'crypto';
+import WaiterDailyAttendance from '../models/WaiterDailyAttendance.js';
 import { dispatchNotification } from './notificationService.js';
 import { emitToRoom } from '../sockets/index.js';
 
 export const ATTENDANCE_VALIDITY_HOURS = 6;
 export const ATTENDANCE_VALIDITY_MS = ATTENDANCE_VALIDITY_HOURS * 60 * 60 * 1000;
+export const RECENT_ATTENDANCE_LOG_TTL_MS = 24 * 60 * 60 * 1000;
+
+export const getIstDateParts = (date = new Date()) => {
+  const parts = new Intl.DateTimeFormat('en-CA', {
+    timeZone: 'Asia/Kolkata',
+    year: 'numeric',
+    month: '2-digit',
+    day: '2-digit',
+  }).formatToParts(new Date(date));
+  const map = Object.fromEntries(parts.map((p) => [p.type, p.value]));
+  const year = Number(map.year);
+  const month = Number(map.month);
+  const day = Number(map.day);
+  return {
+    year,
+    month,
+    day,
+    dateKey: `${map.year}-${map.month}-${map.day}`,
+    monthKey: `${map.year}-${map.month}`,
+  };
+};
+
+export const upsertWaiterDailyAttendance = async ({
+  restaurantId,
+  branchId = null,
+  waiterId,
+  waiterName,
+  markedAt = new Date(),
+  otpCode = '',
+}) => {
+  const { year, month, day, dateKey } = getIstDateParts(markedAt);
+  return WaiterDailyAttendance.findOneAndUpdate(
+    { restaurantId, waiterId, dateKey },
+    {
+      $setOnInsert: {
+        branchId,
+        waiterName,
+        year,
+        month,
+        day,
+        status: 'present',
+        firstMarkedAt: markedAt,
+      },
+      $set: {
+        lastMarkedAt: markedAt,
+        lastOtpCode: otpCode,
+        waiterName,
+      },
+      $inc: { checkInCount: 1 },
+    },
+    { upsert: true, new: true }
+  );
+};
 
 export const isWaiterAttendanceValid = (user, now = new Date()) =>
   Boolean(

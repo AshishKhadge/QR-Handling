@@ -35,7 +35,6 @@ const waiterAttendanceSchema = new mongoose.Schema(
     markedAt: {
       type: Date,
       default: Date.now,
-      index: true,
     },
     expiresAt: {
       type: Date,
@@ -51,5 +50,7 @@ const waiterAttendanceSchema = new mongoose.Schema(
 );
 
 waiterAttendanceSchema.index({ restaurantId: 1, markedAt: -1 });
+// Automatically purge recent attendance session logs after 24 hours
+waiterAttendanceSchema.index({ markedAt: 1 }, { expireAfterSeconds: 86400 });
 
 export default mongoose.model('WaiterAttendance', waiterAttendanceSchema);
