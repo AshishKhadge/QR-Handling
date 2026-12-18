@@ -40,6 +40,7 @@ import VegBadge from '../components/common/VegBadge';
 import StatusBadge from '../components/common/StatusBadge';
 import Modal from '../components/common/Modal';
 import { playNotificationChime } from '../utils/sound';
+import { downloadBillPdf } from '../utils/pdfBill';
 import { formatINR, formatTimeAgo } from '../utils/format';
 
 const ORDER_STEPS = [
@@ -1266,57 +1267,11 @@ export default function CustomerOrderPage() {
 
   const downloadBillReceipt = (billData) => {
     if (!billData?.invoice) return;
-    const { invoice, order } = billData;
-    const rowsHtml = (invoice.lineItems || [])
-      .map(
-        (li) =>
-          `<tr><td>${li.quantity} × ${li.name}</td><td style="text-align:right">₹${Number(
-            li.totalINR
-          ).toFixed(2)}</td></tr>`
-      )
-      .join('');
-
-    const html = `<!doctype html>
-<html><head><meta charset="utf-8"><title>Bill ${invoice.invoiceNumber}</title>
-<style>
-  body{font-family:Inter,Arial,sans-serif;background:#fbf8f2;color:#35251E;padding:24px;max-width:440px;margin:0 auto;}
-  .card{background:#fff;border:1px solid #b7a89a;border-radius:16px;padding:20px;}
-  h1{color:#722f37;margin:0 0 4px;font-size:20px;}
-  .muted{color:#5c4b43;font-size:12px;}
-  table{width:100%;border-collapse:collapse;margin:14px 0;font-size:13px;}
-  td{padding:6px 0;border-bottom:1px dashed #e8dcc6;}
-  .tot td{border-bottom:none;font-weight:bold;color:#722f37;font-size:15px;padding-top:10px;}
-  .badge{display:inline-block;padding:3px 10px;border-radius:99px;background:#dcfce7;color:#166534;font-weight:bold;font-size:11px;}
-</style></head>
-<body><div class="card">
-  <h1>${restaurant?.name || 'TABLEFLOW Restaurant'}</h1>
-  <div class="muted">${restaurant?.address?.street ? `${restaurant.address.street}, ` : ''}${restaurant?.address?.city || ''}</div>
-  ${restaurant?.gstNumber ? `<div class="muted">GSTIN: ${restaurant.gstNumber}</div>` : ''}
-  <hr style="border:none;border-top:1px solid #e8dcc6;margin:12px 0;" />
-  <div style="display:flex;justify-content:space-between;font-size:12px;">
-    <div><strong>Bill #:</strong> ${invoice.invoiceNumber}<br/><strong>Order:</strong> ${order?.orderNumber || ''}</div>
-    <div style="text-align:right"><strong>Table ${invoice.tableNumber}</strong><br/><span class="badge">${String(invoice.status).toUpperCase()}</span></div>
-  </div>
-  <table>${rowsHtml}
-    <tr><td class="muted">Subtotal</td><td style="text-align:right">₹${Number(invoice.subtotalINR).toFixed(2)}</td></tr>
-    <tr><td class="muted">CGST</td><td style="text-align:right">₹${Number(invoice.cgstINR).toFixed(2)}</td></tr>
-    <tr><td class="muted">SGST</td><td style="text-align:right">₹${Number(invoice.sgstINR).toFixed(2)}</td></tr>
-    <tr><td class="muted">Service Charge</td><td style="text-align:right">₹${Number(invoice.serviceChargeINR).toFixed(2)}</td></tr>
-    ${Number(invoice.tipINR || 0) > 0 ? `<tr><td class="muted">Waiter Tip ❤️</td><td style="text-align:right">₹${Number(invoice.tipINR).toFixed(2)}</td></tr>` : ''}
-    <tr class="tot"><td>Grand Total (${String(invoice.paymentMethod).toUpperCase()})</td><td style="text-align:right">₹${Number(invoice.grandTotalINR).toFixed(2)}</td></tr>
-  </table>
-  <div class="muted" style="text-align:center;">Thank you for dining with us • Powered by TABLEFLOW</div>
-</div></body></html>`;
-
-    const blob = new Blob([html], { type: 'text/html' });
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement('a');
-    a.href = url;
-    a.download = `${invoice.invoiceNumber}.html`;
-    document.body.appendChild(a);
-    a.click();
-    a.remove();
-    URL.revokeObjectURL(url);
+    downloadBillPdf({
+      restaurant,
+      invoice: billData.invoice,
+      order: billData.order || null,
+    });
   };
 
   if (loading) {
