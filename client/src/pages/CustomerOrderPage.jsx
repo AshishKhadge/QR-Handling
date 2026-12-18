@@ -719,16 +719,36 @@ export default function CustomerOrderPage() {
 
   const overallBillSummary = useMemo(() => {
     const subtotal = unpaidSittingOrders.reduce((s, o) => s + Number(o.subtotalINR || 0), 0);
-    const taxes = unpaidSittingOrders.reduce(
-      (s, o) => s + Number(o.taxAmountINR || 0) + Number(o.serviceChargeINR || 0),
+    const taxTotal = unpaidSittingOrders.reduce((s, o) => s + Number(o.taxAmountINR || 0), 0);
+    const serviceCharge = unpaidSittingOrders.reduce(
+      (s, o) => s + Number(o.serviceChargeINR || 0),
       0
     );
+    const cgst = Number((taxTotal / 2).toFixed(2));
+    const sgst = Number((taxTotal - cgst).toFixed(2));
+    const taxes = taxTotal + serviceCharge;
     const total = unpaidSittingOrders.reduce((s, o) => s + Number(o.totalAmountINR || 0), 0);
+    const items = unpaidSittingOrders.flatMap((o) =>
+      (o.items || []).map((item, idx) => ({
+        key: `${o._id}_${idx}`,
+        name: item.name,
+        quantity: item.quantity,
+        unitPriceINR: item.unitPriceINR,
+        lineTotalINR: item.lineTotalINR ?? Number(item.unitPriceINR || 0) * Number(item.quantity || 1),
+        variantName: item.variant?.name || '',
+      }))
+    );
+    const orderNumbers = unpaidSittingOrders.map((o) => o.orderNumber).filter(Boolean);
     return {
       count: unpaidSittingOrders.length,
       subtotal: Number(subtotal.toFixed(2)),
+      cgst,
+      sgst,
+      serviceCharge: Number(serviceCharge.toFixed(2)),
       taxes: Number(taxes.toFixed(2)),
       total: Number(total.toFixed(2)),
+      items,
+      orderNumbers,
     };
   }, [unpaidSittingOrders]);
 
@@ -3650,25 +3670,80 @@ export default function CustomerOrderPage() {
               </div>
 
               <div className="p-5 space-y-4 overflow-y-auto">
-                {/* Bill Breakdown */}
-                <div className="rounded-2xl bg-[#fbf8f2] border border-[#b7a89a]/50 p-4 space-y-1.5 text-xs">
-                  <div className="flex justify-between text-[#5c4b43]">
-                    <span>Food Subtotal ({overallBillSummary.count} Order{overallBillSummary.count > 1 ? 's' : ''})</span>
-                    <span>{formatINR(overallBillSummary.subtotal)}</span>
-                  </div>
-                  <div className="flex justify-between text-[#5c4b43]">
-                    <span>GST & Service Charge</span>
-                    <span>{formatINR(overallBillSummary.taxes)}</span>
-                  </div>
-                  {parsedTipAmount > 0 && (
-                    <div className="flex justify-between font-semibold text-[#722f37]">
-                      <span>Tip for Waiter</span>
-                      <span>+ {formatINR(parsedTipAmount)}</span>
+                {/* Itemized Bill Preview */}
+                <div className="rounded-2xl bg-white border border-[#b7a89a]/60 p-4 space-y-3 shadow-xs">
+                  <div className="flex items-start justify-between gap-2 pb-2.5 border-b border-dashed border-[#b7a89a]">
+                    <div className="min-w-0">
+                      <p className="text-[10px] font-bold uppercase tracking-[0.16em] text-[#8a6116]">
+                        Bill Preview
+                      </p>
+                      <p className="font-serif font-bold text-base text-[#722f37] truncate">
+                        {restaurant.name}
+                      </p>
+                      {restaurant.gstNumber && (
+                        <p className="text-[10px] text-[#8d7d6f]">GSTIN: {restaurant.gstNumber}</p>
+                      )}
                     </div>
-                  )}
-                  <div className="flex justify-between items-center pt-2 border-t border-[#b7a89a]/40 font-serif font-bold text-base text-[#722f37]">
-                    <span>Total Payable</span>
-                    <span className="text-lg">{formatINR(overallBillSummary.total + parsedTipAmount)}</span>
+                    <div className="text-right shrink-0">
+                      <span className="inline-block px-2.5 py-0.5 rounded-full bg-amber-100 text-amber-900 text-[10px] font-bold uppercase">
+                        Table {table.tableNumber}
+                      </span>
+                      {overallBillSummary.orderNumbers.length > 0 && (
+                        <p className="text-[10px] font-mono text-[#5c4b43] mt-1">
+                          {overallBillSummary.orderNumbers.join(', ')}
+                        </p>
+                      )}
+                    </div>
+                  </div>
+
+                  {/* Line Items */}
+                  <div className="max-h-40 overflow-y-auto space-y-1.5 pr-1 text-xs">
+                    {overallBillSummary.items.map((item) => (
+                      <div key={item.key} className="flex items-start justify-between gap-2">
+                        <span className="text-[#35251E]">
+                          {item.quantity} × {item.name}
+                          {item.variantName ? ` (${item.variantName})` : ''}
+                        </span>
+                        <span className="font-semibold text-[#35251E] shrink-0">
+                          {formatINR(item.lineTotalINR)}
+                        </span>
+                      </div>
+                    ))}
+                  </div>
+
+                  {/* Charges & Live Tip Breakdown */}
+                  <div className="pt-2.5 border-t border-dashed border-[#b7a89a] space-y-1 text-xs">
+                    <div className="flex justify-between text-[#5c4b43]">
+                      <span>
+                        Subtotal ({overallBillSummary.count} Order
+                        {overallBillSummary.count > 1 ? 's' : ''})
+                      </span>
+                      <span>{formatINR(overallBillSummary.subtotal)}</span>
+                    </div>
+                    <div className="flex justify-between text-[#5c4b43]">
+                      <span>CGST</span>
+                      <span>{formatINR(overallBillSummary.cgst)}</span>
+                    </div>
+                    <div className="flex justify-between text-[#5c4b43]">
+                      <span>SGST</span>
+                      <span>{formatINR(overallBillSummary.sgst)}</span>
+                    </div>
+                    <div className="flex justify-between text-[#5c4b43]">
+                      <span>Service Charge</span>
+                      <span>{formatINR(overallBillSummary.serviceCharge)}</span>
+                    </div>
+                    {parsedTipAmount > 0 && (
+                      <div className="flex justify-between font-semibold text-[#722f37]">
+                        <span>Tip for Waiter</span>
+                        <span>+ {formatINR(parsedTipAmount)}</span>
+                      </div>
+                    )}
+                    <div className="flex justify-between items-center pt-2 border-t border-[#b7a89a]/40 font-serif font-bold text-base text-[#722f37]">
+                      <span>Total Payable</span>
+                      <span className="text-lg">
+                        {formatINR(overallBillSummary.total + parsedTipAmount)}
+                      </span>
+                    </div>
                   </div>
                 </div>
 
